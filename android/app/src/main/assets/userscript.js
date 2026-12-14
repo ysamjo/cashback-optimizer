@@ -664,9 +664,13 @@
         const LINK_SELECTOR = 'a';
 
         function shopNameOf(el) {
-            const clone = el.cloneNode(true);
-            clone.querySelectorAll('.cb-mcc').forEach(node => node.remove());
-            return (clone.textContent || '').replace(/<.*%/, '').trim();
+            if (!el.querySelector('.cb-mcc')) return (el.textContent || '').replace(/<.*%/, '').trim();
+            let text = '';
+            for (const node of el.childNodes) {
+                if (node.nodeType === 1 && node.classList.contains('cb-mcc')) continue;
+                text += node.textContent || '';
+            }
+            return text.replace(/<.*%/, '').trim();
         }
 
         const headerNameCache = new WeakMap();
@@ -704,6 +708,16 @@
             return 'rgb(255, 255, 255)';
         }
 
+        let cachedDefaultMccColor = null;
+        function mccColorFor(el) {
+            const hasInlineBg = Boolean(el.style && (el.style.backgroundColor || el.style.background));
+            if (!hasInlineBg && cachedDefaultMccColor) return cachedDefaultMccColor;
+            const [r, g, b] = (effectiveBackground(el).match(/\d+(?:\.\d+)?/g) || [255, 255, 255]).map(Number);
+            const color = (0.299 * r + 0.587 * g + 0.114 * b) > 150 ? '#3a2d12' : '#f5f0e6';
+            if (!hasInlineBg) cachedDefaultMccColor = color;
+            return color;
+        }
+
         function addMccHint(el, shopName) {
             if (el.querySelector('.cb-mcc')) return;
             const info = SHOP_MCC[normalizePaybackName(shopName)];
@@ -712,8 +726,7 @@
             el.style.alignItems = 'center';
             el.style.justifyContent = 'space-between';
             el.style.gap = '8px';
-            const [r, g, b] = (effectiveBackground(el).match(/\d+(?:\.\d+)?/g) || [255, 255, 255]).map(Number);
-            const color = (0.299 * r + 0.587 * g + 0.114 * b) > 150 ? '#3a2d12' : '#f5f0e6';
+            const color = mccColorFor(el);
             const span = document.createElement('span');
             span.className = 'cb-mcc';
             span.textContent = `MCC ${info.mcc}`;
@@ -771,55 +784,121 @@
             });
         }
 
-        // Nur betroffene Überschriften sammeln; eigene Link-Mutationen überspringen.
-        const pendingHeaders = new Set();
+        // Sichtbare Bereiche zuerst anreichern; versteckte Bereiche im Leerlauf nachziehen.
+        const pendingVisible = new Set();
+        const pendingDeferred = new Set();
         let framePending = false;
-        const queueHeader = (el) => {
-          if (el && !el.querySelector(LINK_SELECTOR)) pendingHeaders.add(el);
+        let idlePending = false;
+        const isInVisibleSection = (el) => {
+          const area = el.closest('.shop-area, .voucher-area');
+          return !area || area.classList.contains('visible');
         };
-        const collectHeaders = (root) => {
+        const queueHeader = (el, forceVisible = false) => {
+          if (!el || el.querySelector(LINK_SELECTOR)) return;
+          if (forceVisible || isInVisibleSection(el)) {
+            pendingDeferred.delete(el);
+            pendingVisible.add(el);
+          } else if (!pendingVisible.has(el)) {
+            pendingDeferred.add(el);
+          }
+        };
+        const collectHeaders = (root, forceVisible = false) => {
           if (root.nodeType !== 1) return;
-          if (root.matches(HEADER_SELECTOR)) queueHeader(root);
-          root.querySelectorAll(HEADER_SELECTOR).forEach(queueHeader);
+          if (root.matches(HEADER_SELECTOR)) queueHeader(root, forceVisible);
+          root.querySelectorAll(HEADER_SELECTOR).forEach((el) => queueHeader(el, forceVisible));
         };
-        const flushHeaders = () => {
-          framePending = false;
-          const deadline = performance.now() + 8;
-          while (pendingHeaders.size) {
+        const drainQueue = (queue, budgetMs, maxBatch) => {
+          const deadline = performance.now() + budgetMs;
+          while (queue.size) {
             const batch = [];
-            for (const el of pendingHeaders) {
-              pendingHeaders.delete(el);
+            for (const el of queue) {
+              queue.delete(el);
               if (el.isConnected) batch.push(el);
-              if (batch.length === 100) break;
+              if (batch.length === maxBatch) break;
             }
             if (!batch.length) break;
             enrich(batch);
             if (performance.now() >= deadline) break;
           }
+        };
+        const flushVisible = () => {
+          framePending = false;
+          drainQueue(pendingVisible, 12, 100);
+          scheduleHeaders();
+        };
+        const flushDeferred = (idleDeadline) => {
+          idlePending = false;
+          if (pendingVisible.size) {
+            scheduleHeaders();
+            return;
+          }
+          const remaining = idleDeadline && typeof idleDeadline.timeRemaining === 'function'
+            ? Math.min(8, Math.max(3, idleDeadline.timeRemaining() - 1))
+            : 5;
+          drainQueue(pendingDeferred, remaining, 60);
           scheduleHeaders();
         };
         const scheduleHeaders = () => {
-          if (!framePending && pendingHeaders.size) {
-            framePending = true;
-            requestAnimationFrame(flushHeaders);
+          if (pendingVisible.size) {
+            if (!framePending) {
+              framePending = true;
+              requestAnimationFrame(flushVisible);
+            }
+            return;
+          }
+          if (pendingDeferred.size && !idlePending) {
+            idlePending = true;
+            if (typeof requestIdleCallback === 'function') {
+              requestIdleCallback(flushDeferred, { timeout: 250 });
+            } else {
+              setTimeout(() => flushDeferred(null), 16);
+            }
           }
         };
-        collectHeaders(document.body || document.documentElement);
-        scheduleHeaders();
+        const initialRoot = document.body || document.documentElement;
+        const visibleAreas = initialRoot.querySelectorAll('.shop-area.visible, .voucher-area.visible');
+        const firstArea = visibleAreas.length ? null : initialRoot.querySelector('.shop-area, .voucher-area');
+        const usesHiddenAreas = visibleAreas.length > 0 || (firstArea && getComputedStyle(firstArea).display === 'none');
+        if (usesHiddenAreas) {
+          visibleAreas.forEach((area) => collectHeaders(area, true));
+          scheduleHeaders();
+          // Versteckte Bereiche erst nach den ersten Frames sammeln, damit der Main-Thread nicht blockiert.
+          const queueHidden = () => {
+            initialRoot.querySelectorAll('.shop-area:not(.visible), .voucher-area:not(.visible)').forEach((area) => {
+              collectHeaders(area, false);
+            });
+            scheduleHeaders();
+          };
+          if (typeof requestIdleCallback === 'function') {
+            requestIdleCallback(queueHidden, { timeout: 800 });
+          } else {
+            setTimeout(queueHidden, 80);
+          }
+        } else {
+          collectHeaders(initialRoot, true);
+          scheduleHeaders();
+        }
         const observer = new MutationObserver((mutations) => {
           for (const mutation of mutations) {
+            if (mutation.type === 'attributes') {
+              const target = mutation.target;
+              if (target.nodeType === 1 && target.classList.contains('visible') && (target.classList.contains('shop-area') || target.classList.contains('voucher-area'))) {
+                collectHeaders(target, true);
+              }
+              continue;
+            }
             const target = mutation.target.nodeType === 1
               ? mutation.target : mutation.target.parentElement;
             const header = target?.closest(HEADER_SELECTOR);
             if (header) {
               queueHeader(header);
             } else {
-              mutation.addedNodes.forEach(collectHeaders);
+              mutation.addedNodes.forEach((node) => collectHeaders(node));
             }
           }
           scheduleHeaders();
         });
-        observer.observe(document.body || document.documentElement, { childList: true, subtree: true });
+        observer.observe(initialRoot, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
     }
 
     // -------------------------
@@ -833,6 +912,24 @@
         function normalize(s) { return s ? s.toLowerCase().replace(/ä/g,'ae').replace(/ö/g,'oe').replace(/ü/g,'ue').replace(/ß/g,'ss').replace(/[^a-z0-9]/g,'') : ''; }
         function normalizeShop(s) { return normalize(String(s || '').replace(/\.(de|com|eu|net|org|at|ch)$/i, '')); }
 
+        function decodeHTML(s) {
+            return String(s || '')
+                .replace(/&amp;/g, '&')
+                .replace(/&lt;/g, '<')
+                .replace(/&gt;/g, '>')
+                .replace(/&quot;/g, '"')
+                .replace(/&#39;|&apos;/g, "'")
+                .replace(/&nbsp;/g, ' ');
+        }
+        function extractShopNames(html) {
+            const names = [];
+            const pattern = /class=["'][^"']*\bshop-area-header\b[^"']*\bfilter-tag\b[^"']*["'][^>]*>([\s\S]*?)<\/[^>]+>/gi;
+            for (const match of html.matchAll(pattern)) {
+                const name = decodeHTML(match[1]).trim();
+                if (name) names.push(name);
+            }
+            return [...new Set(names)];
+        }
         async function getShopNames() {
             const CACHE_KEY = "cb_opt_names", TIME_KEY = "cb_opt_time", LIFE = 86400000;
             const cached = getStorage(CACHE_KEY);
@@ -846,15 +943,23 @@
                     GM_xmlhttpRequest({
                         method: "GET", url: url,
                         onload: r => {
-                            const names = Array.from(new DOMParser().parseFromString(r.responseText, "text/html").querySelectorAll(".shop-area-header.filter-tag")).map(h => h.textContent.trim());
-                            setStorage(CACHE_KEY, JSON.stringify(names)); setStorage(TIME_KEY, Date.now()); resolve(names);
+                            const names = extractShopNames(r.responseText);
+                            if (names.length > 0) {
+                                setStorage(CACHE_KEY, JSON.stringify(names));
+                                setStorage(TIME_KEY, Date.now());
+                            }
+                            resolve(names);
                         },
                         onerror: () => resolve([])
                     });
                 } else {
                     fetch(url).then(r => r.text()).then(html => {
-                        const names = Array.from(new DOMParser().parseFromString(html, "text/html").querySelectorAll(".shop-area-header.filter-tag")).map(h => h.textContent.trim());
-                        setStorage(CACHE_KEY, JSON.stringify(names)); setStorage(TIME_KEY, Date.now()); resolve(names);
+                        const names = extractShopNames(html);
+                        if (names.length > 0) {
+                            setStorage(CACHE_KEY, JSON.stringify(names));
+                            setStorage(TIME_KEY, Date.now());
+                        }
+                        resolve(names);
                     }).catch(() => resolve([]));
                 }
             });
@@ -902,7 +1007,7 @@
                             <div id="${id}label" style="flex:1;font-weight:600;color:#b1a100;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${shop} Cashback</div>
                             <div id="${id}close" style="font-size:24px;color:#b1a100">×</div>
                         </div>
-                        <iframe id="${id}frame" src="${filterUrl}" style="display:none;width:420px;height:326px;border:none;background:transparent"></iframe>
+                        <iframe id="${id}frame" src="about:blank" data-src="${filterUrl}" style="display:none;width:420px;height:326px;border:none;background:transparent"></iframe>
                     </div>
                 </div>
             `);
@@ -916,6 +1021,7 @@
                 if(e.target === close) return;
                 if(box.getAttribute('csp') === '1') { window.open(filterUrl, "_blank"); return; }
                 if(frame.style.display === "none"){
+                    if (frame.dataset.src && frame.src !== frame.dataset.src) frame.src = frame.dataset.src;
                     frame.style.display = "block";
                     box.style.width = "420px";
                     box.style.height = "380px";

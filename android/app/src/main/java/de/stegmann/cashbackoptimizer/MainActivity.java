@@ -62,7 +62,9 @@ public final class MainActivity extends ComponentActivity {
     private static final String START_URL = "https://" + MAIN_HOST + "/";
     private static final String PREFS_NAME = "cashback_optimizer_prefs";
     private static final String KEY_CACHED_SHOPS = "cached_shops_json";
+    private static final String KEY_CACHED_SHOPS_TIME = "cached_shops_time";
     private static final String KEY_RECENT_SHOPS = "recent_shops_json";
+    private static final long SHOP_CACHE_TTL_MS = 24L * 60L * 60L * 1000L;
 
     private static final String[] DEFAULT_POPULAR_SHOPS = {
         "About You", "Acer", "Adidas", "AirBnB", "Aldi Reisen", "AliExpress",
@@ -80,6 +82,8 @@ public final class MainActivity extends ComponentActivity {
     private WebView webView;
     private ProgressBar progressBar;
     private String userscript;
+    private boolean userscriptInjectedForPage = false;
+    private long cachedShopsTimestamp = 0L;
 
     // Schnellsuche UI
     private View searchOverlay;
@@ -247,18 +251,27 @@ public final class MainActivity extends ComponentActivity {
                 return true;
             }
             @Override public void onPageCommitVisible(WebView view, String url) {
-                if (isMainSite(Uri.parse(url))) {
+                if (isMainSite(Uri.parse(url)) && !userscriptInjectedForPage) {
+                    userscriptInjectedForPage = true;
                     injectUserscript();
                 }
             }
             @Override public void onPageFinished(WebView view, String url) {
                 progressBar.setVisibility(View.GONE);
                 if (isMainSite(Uri.parse(url))) {
-                    injectUserscript();
-                    extractShopNamesFromPage();
+                    if (!userscriptInjectedForPage) {
+                        userscriptInjectedForPage = true;
+                        injectUserscript();
+                    }
+                    boolean cacheStale = allShops.size() <= DEFAULT_POPULAR_SHOPS.length
+                        || (System.currentTimeMillis() - cachedShopsTimestamp) > SHOP_CACHE_TTL_MS;
+                    if (cacheStale) {
+                        webView.postDelayed(MainActivity.this::extractShopNamesFromPage, 1500);
+                    }
                 }
             }
             @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                userscriptInjectedForPage = false;
                 progressBar.setVisibility(View.VISIBLE);
             }
         });
@@ -456,6 +469,7 @@ public final class MainActivity extends ComponentActivity {
             } catch (Exception ignored) {}
         }
 
+        cachedShopsTimestamp = prefs.getLong(KEY_CACHED_SHOPS_TIME, 0L);
         String json = prefs.getString(KEY_CACHED_SHOPS, null);
         if (json != null) {
             try {
@@ -473,13 +487,20 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void extractShopNamesFromPage() {
+        if (webView == null) return;
         webView.evaluateJavascript(
             "(function() { " +
             "  try { " +
             "    var nodes = document.querySelectorAll('.shop-area-header.filter-tag'); " +
             "    var names = []; " +
             "    for (var i = 0; i < nodes.length; i++) { " +
-            "      var t = nodes[i].textContent.trim(); " +
+            "      var n = nodes[i], t = ''; " +
+            "      for (var j = 0; j < n.childNodes.length; j++) { " +
+            "        var c = n.childNodes[j]; " +
+            "        if (c.nodeType === 1 && c.classList && c.classList.contains('cb-mcc')) continue; " +
+            "        t += c.textContent || ''; " +
+            "      } " +
+            "      t = t.replace(/\\s+/g, ' ').trim(); " +
             "      if (t) names.push(t); " +
             "    } " +
             "    return JSON.stringify(names); " +
@@ -501,10 +522,12 @@ public final class MainActivity extends ComponentActivity {
                         }
                         allShops.clear();
                         allShops.addAll(set);
+                        cachedShopsTimestamp = System.currentTimeMillis();
 
                         getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
                             .edit()
                             .putString(KEY_CACHED_SHOPS, new JSONArray(allShops).toString())
+                            .putLong(KEY_CACHED_SHOPS_TIME, cachedShopsTimestamp)
                             .apply();
                     }
                 } catch (Exception ignored) {}

@@ -24,13 +24,24 @@
     extraExcludedDomains: []
   };
 
+  const MAIN_DOMAIN = "cashback-optimizer.de";
+
+  function isCashbackOptimizerContext() {
+    return (
+      location.hostname.includes(MAIN_DOMAIN) ||
+      location.href.includes("kolateeprojects.gitlab.io/cashback_optimizer")
+    );
+  }
+
+  // In fremden Iframes (Werbung, Embeds) sofort abbrechen, bevor Storage gelesen wird.
+  if (!isCashbackOptimizerContext() && window.top !== window.self) return;
+
   const SETTINGS = await chrome.storage.sync.get(DEFAULT_SETTINGS);
   if (!SETTINGS.enabled) return;
 
-  const LOCAL_STORAGE_CACHE = await chrome.storage.local.get(null);
+  let LOCAL_STORAGE_CACHE = null;
   const ENABLE_LINK_ENRICHER = SETTINGS.enableLinkEnricher;
   const CB_PREFIX = String(SETTINGS.cbPrefix || '').trim();
-  const MAIN_DOMAIN = "cashback-optimizer.de";
 
   const POPUP_PREFETCH = SETTINGS.popupPrefetch;
   const POPUP_PREFETCH_DELAY_MS = 500;
@@ -56,13 +67,6 @@
     'store.steampowered.com': 'Steam',
     'booking.com': 'Booking.com'
   };
-
-  function isCashbackOptimizerContext() {
-    return (
-      location.hostname.includes(MAIN_DOMAIN) ||
-      location.href.includes("kolateeprojects.gitlab.io/cashback_optimizer")
-    );
-  }
 
   function isExcludedPage() {
     const host = location.hostname.toLowerCase();
@@ -96,14 +100,26 @@
     return null;
   }
 
+  async function ensureLocalStorageCache() {
+    if (!LOCAL_STORAGE_CACHE) {
+      LOCAL_STORAGE_CACHE = await chrome.storage.local.get([
+        `${STORAGE_PREFIX}names`,
+        `${STORAGE_PREFIX}time`,
+        `${STORAGE_PREFIX}namesVersion`
+      ]);
+    }
+    return LOCAL_STORAGE_CACHE;
+  }
+
   function setStorage(k, v) {
     const key = STORAGE_PREFIX + k;
+    if (!LOCAL_STORAGE_CACHE) LOCAL_STORAGE_CACHE = {};
     LOCAL_STORAGE_CACHE[key] = v;
     chrome.storage.local.set({ [key]: v }).catch(() => {});
   }
 
   function getStorage(k) {
-    return LOCAL_STORAGE_CACHE[STORAGE_PREFIX + k];
+    return LOCAL_STORAGE_CACHE ? LOCAL_STORAGE_CACHE[STORAGE_PREFIX + k] : undefined;
   }
 
   function requestText(url, cache = 'default') {
@@ -763,16 +779,16 @@
     "zalando": { mcc: "5621", channel: "Online", category: "Damen- und Herrenbekleidungsgeschäfte" },
   };
 
-  const directLinksMap = buildNormalizedMap(directLinks);
-  const bcLinksMap = buildNormalizedMap(bcLinks);
-  const luckyDomainsMap = buildNormalizedMap(luckyDomains);
-
   function findLinkInMap(map, val) {
     return map.get(normalize(val)) || null;
   }
 
   function runLinker() {
     if (!isCashbackOptimizerContext()) return;
+
+    const directLinksMap = buildNormalizedMap(directLinks);
+    const bcLinksMap = buildNormalizedMap(bcLinks);
+    const luckyDomainsMap = buildNormalizedMap(luckyDomains);
 
     if (window.top !== window.self && !document.getElementById('cb-optimizer-iframe-overlay-style')) {
       const overlayStyle = document.createElement('style');
@@ -816,8 +832,25 @@
       if (filterTerm) {
         const revealPage = () => document.getElementById('cb-optimizer-prehide')?.remove();
         const scrollToFilter = () => {
-          const target = Array.from(document.querySelectorAll('.shop-area-header.filter-tag, .voucher-area-header.filter-tag, .item-name'))
-            .find(el => (el.textContent || "").toLowerCase().includes(filterTerm.toLowerCase()));
+          const filterLower = filterTerm.toLowerCase();
+          const visibleAreas = document.querySelectorAll('.shop-area.visible, .voucher-area.visible');
+          let target = null;
+          for (const area of visibleAreas) {
+            const header = area.querySelector('.shop-area-header.filter-tag, .voucher-area-header.filter-tag');
+            if (header && (header.textContent || "").toLowerCase().includes(filterLower)) {
+              target = header;
+              break;
+            }
+          }
+          if (!target) {
+            const candidates = document.querySelectorAll('.shop-area-header.filter-tag, .voucher-area-header.filter-tag, .item-name');
+            for (const el of candidates) {
+              if ((el.textContent || "").toLowerCase().includes(filterLower)) {
+                target = el;
+                break;
+              }
+            }
+          }
           if (target) {
             const y = target.getBoundingClientRect().top + window.pageYOffset - 12;
             window.scrollTo({ top: y, behavior: 'auto' });
@@ -840,15 +873,27 @@
       }
     }
 
+    const voucherSectionCache = new WeakMap();
     const getIsVoucherSection = (el) => {
+      const visited = [];
       let prev = el.previousElementSibling;
+      let result = false;
       while (prev) {
-        if (prev.classList.contains('type-area')) {
-          return prev.textContent.trim() === "Gutscheine";
+        if (voucherSectionCache.has(prev)) {
+          result = voucherSectionCache.get(prev);
+          break;
         }
+        if (prev.classList.contains('type-area')) {
+          result = prev.textContent.trim() === "Gutscheine";
+          voucherSectionCache.set(prev, result);
+          break;
+        }
+        visited.push(prev);
         prev = prev.previousElementSibling;
       }
-      return false;
+      voucherSectionCache.set(el, result);
+      for (const node of visited) voucherSectionCache.set(node, result);
+      return result;
     };
 
     const urlBuilders = {
@@ -938,9 +983,13 @@
     const HEADER_SELECTOR = '.shop-area-header.filter-tag, .voucher-area-header.filter-tag, .item-name';
     const LINK_SELECTOR = 'a.optimizer-link';
     const shopNameOf = (el) => {
-      const clone = el.cloneNode(true);
-      clone.querySelectorAll('.cb-mcc').forEach((node) => node.remove());
-      return (clone.textContent || '').replace(/<.*%/, '').trim();
+      if (!el.querySelector('.cb-mcc')) return (el.textContent || '').replace(/<.*%/, '').trim();
+      let text = '';
+      for (const node of el.childNodes) {
+        if (node.nodeType === 1 && node.classList.contains('cb-mcc')) continue;
+        text += node.textContent || '';
+      }
+      return text.replace(/<.*%/, '').trim();
     };
     const headerNameCache = new WeakMap();
     const shopAreaNameCache = new WeakMap();
@@ -967,6 +1016,16 @@
       return 'rgb(255, 255, 255)';
     };
 
+    let cachedDefaultMccColor = null;
+    const mccColorFor = (el) => {
+      const hasInlineBg = Boolean(el.style && (el.style.backgroundColor || el.style.background));
+      if (!hasInlineBg && cachedDefaultMccColor) return cachedDefaultMccColor;
+      const [r, g, b] = (effectiveBackground(el).match(/\d+(?:\.\d+)?/g) || [255, 255, 255]).map(Number);
+      const color = (0.299 * r + 0.587 * g + 0.114 * b) > 150 ? '#3a2d12' : '#f5f0e6';
+      if (!hasInlineBg) cachedDefaultMccColor = color;
+      return color;
+    };
+
     const addMccHint = (el, shopName) => {
       if (el.querySelector('.cb-mcc')) return;
       const info = SHOP_MCC[normalize(shopName)];
@@ -975,8 +1034,7 @@
       el.style.alignItems = 'center';
       el.style.justifyContent = 'space-between';
       el.style.gap = '8px';
-      const [r, g, b] = (effectiveBackground(el).match(/\d+(?:\.\d+)?/g) || [255, 255, 255]).map(Number);
-      const color = (0.299 * r + 0.587 * g + 0.114 * b) > 150 ? '#3a2d12' : '#f5f0e6';
+      const color = mccColorFor(el);
       const span = document.createElement('span');
       span.className = 'cb-mcc';
       span.textContent = `MCC ${info.mcc}`;
@@ -1017,60 +1075,143 @@
       });
     };
 
-    // Nur betroffene Überschriften sammeln; eigene Link-Mutationen überspringen.
-    const pendingHeaders = new Set();
+    // Sichtbare Bereiche zuerst anreichern; versteckte Bereiche im Leerlauf nachziehen.
+    const pendingVisible = new Set();
+    const pendingDeferred = new Set();
     let framePending = false;
-    const queueHeader = (el) => {
-      if (el && !el.querySelector(LINK_SELECTOR)) pendingHeaders.add(el);
+    let idlePending = false;
+    const isInVisibleSection = (el) => {
+      const area = el.closest('.shop-area, .voucher-area');
+      return !area || area.classList.contains('visible');
     };
-    const collectHeaders = (root) => {
+    const queueHeader = (el, forceVisible = false) => {
+      if (!el || el.querySelector(LINK_SELECTOR)) return;
+      if (forceVisible || isInVisibleSection(el)) {
+        pendingDeferred.delete(el);
+        pendingVisible.add(el);
+      } else if (!pendingVisible.has(el)) {
+        pendingDeferred.add(el);
+      }
+    };
+    const collectHeaders = (root, forceVisible = false) => {
       if (root.nodeType !== 1) return;
-      if (root.matches(HEADER_SELECTOR)) queueHeader(root);
-      root.querySelectorAll(HEADER_SELECTOR).forEach(queueHeader);
+      if (root.matches(HEADER_SELECTOR)) queueHeader(root, forceVisible);
+      root.querySelectorAll(HEADER_SELECTOR).forEach((el) => queueHeader(el, forceVisible));
     };
-    const flushHeaders = () => {
-      framePending = false;
-      const deadline = performance.now() + 8;
-      while (pendingHeaders.size) {
+    const drainQueue = (queue, budgetMs, maxBatch) => {
+      const deadline = performance.now() + budgetMs;
+      while (queue.size) {
         const batch = [];
-        for (const el of pendingHeaders) {
-          pendingHeaders.delete(el);
+        for (const el of queue) {
+          queue.delete(el);
           if (el.isConnected) batch.push(el);
-          if (batch.length === 100) break;
+          if (batch.length === maxBatch) break;
         }
         if (!batch.length) break;
         enrich(batch);
         if (performance.now() >= deadline) break;
       }
+    };
+    const flushVisible = () => {
+      framePending = false;
+      drainQueue(pendingVisible, 12, 100);
+      scheduleHeaders();
+    };
+    const flushDeferred = (idleDeadline) => {
+      idlePending = false;
+      if (pendingVisible.size) {
+        scheduleHeaders();
+        return;
+      }
+      const remaining = idleDeadline && typeof idleDeadline.timeRemaining === 'function'
+        ? Math.min(8, Math.max(3, idleDeadline.timeRemaining() - 1))
+        : 5;
+      drainQueue(pendingDeferred, remaining, 60);
       scheduleHeaders();
     };
     const scheduleHeaders = () => {
-      if (!framePending && pendingHeaders.size) {
-        framePending = true;
-        requestAnimationFrame(flushHeaders);
+      if (pendingVisible.size) {
+        if (!framePending) {
+          framePending = true;
+          requestAnimationFrame(flushVisible);
+        }
+        return;
+      }
+      if (pendingDeferred.size && !idlePending) {
+        idlePending = true;
+        if (typeof requestIdleCallback === 'function') {
+          requestIdleCallback(flushDeferred, { timeout: 250 });
+        } else {
+          setTimeout(() => flushDeferred(null), 16);
+        }
       }
     };
-    collectHeaders(document.body || document.documentElement);
+    const initialRoot = document.body || document.documentElement;
+    const visibleAreas = initialRoot.querySelectorAll('.shop-area.visible, .voucher-area.visible');
+    const firstArea = visibleAreas.length ? null : initialRoot.querySelector('.shop-area, .voucher-area');
+    const usesHiddenAreas = visibleAreas.length > 0 || (firstArea && getComputedStyle(firstArea).display === 'none');
+    if (usesHiddenAreas) {
+      visibleAreas.forEach((area) => collectHeaders(area, true));
+      const queueHidden = () => {
+        initialRoot.querySelectorAll('.shop-area:not(.visible), .voucher-area:not(.visible)').forEach((area) => {
+          collectHeaders(area, false);
+        });
+        scheduleHeaders();
+      };
+      if (typeof requestIdleCallback === 'function') {
+        requestIdleCallback(queueHidden, { timeout: 800 });
+      } else {
+        setTimeout(queueHidden, 80);
+      }
+    } else {
+      collectHeaders(initialRoot, true);
+    }
     scheduleHeaders();
     const observer = new MutationObserver((mutations) => {
       for (const mutation of mutations) {
+        if (mutation.type === 'attributes') {
+          const target = mutation.target;
+          if (target.nodeType === 1 && target.classList.contains('visible') && (target.classList.contains('shop-area') || target.classList.contains('voucher-area'))) {
+            collectHeaders(target, true);
+          }
+          continue;
+        }
         const target = mutation.target.nodeType === 1
           ? mutation.target : mutation.target.parentElement;
         const header = target?.closest(HEADER_SELECTOR);
         if (header) {
           queueHeader(header);
         } else {
-          mutation.addedNodes.forEach(collectHeaders);
+          mutation.addedNodes.forEach((node) => collectHeaders(node));
         }
       }
       scheduleHeaders();
     });
-    observer.observe(document.body || document.documentElement, { childList: true, subtree: true });
+    observer.observe(initialRoot, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
   }
+
+  const decodeHtml = (s) => String(s || '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&nbsp;/g, ' ');
+
+  const extractShopNames = (html) => {
+    const names = [];
+    const pattern = /class=["'][^"']*\bshop-area-header\b[^"']*\bfilter-tag\b[^"']*["'][^>]*>([\s\S]*?)<\//gi;
+    for (const match of html.matchAll(pattern)) {
+      const name = decodeHtml(match[1]).trim();
+      if (name) names.push(name);
+    }
+    return [...new Set(names)];
+  };
 
   const SHOP_CACHE_VERSION = '2';
 
-  function getShopNames(force = false) {
+  async function getShopNames(force = false) {
+    await ensureLocalStorageCache();
     const CACHE_KEY = "names";
     const TIME_KEY = "time";
     const VERSION_KEY = "namesVersion";
@@ -1083,7 +1224,7 @@
     if (!force && cached && versionOk && (Date.now() - time < LIFE)) {
       try {
         const names = JSON.parse(cached);
-        if (Array.isArray(names) && names.length > 0) return Promise.resolve(names);
+        if (Array.isArray(names) && names.length > 0) return names;
       }
       catch (e) {
         setStorage(CACHE_KEY, "");
@@ -1091,29 +1232,21 @@
       }
     }
 
-    return new Promise((resolve) => {
-      const url = `https://${MAIN_DOMAIN}/`;
-      const handler = (r) => {
-        try {
-          const html = (typeof r === 'string') ? r : r.responseText;
-          const names = Array.from(
-            new DOMParser().parseFromString(html, "text/html")
-              .querySelectorAll(".shop-area-header.filter-tag")
-          ).map(h => h.textContent.trim());
+    const url = `https://${MAIN_DOMAIN}/`;
+    try {
+      const r = await requestText(url);
+      const html = (typeof r === 'string') ? r : r.responseText;
+      const names = extractShopNames(html);
 
-          if (names.length > 0) {
-            setStorage(CACHE_KEY, JSON.stringify(names));
-            setStorage(TIME_KEY, String(Date.now()));
-            setStorage(VERSION_KEY, SHOP_CACHE_VERSION);
-          }
-          resolve(names);
-        } catch (e) {
-          resolve([]);
-        }
-      };
-
-      requestText(url).then(handler).catch(() => resolve([]));
-    });
+      if (names.length > 0) {
+        setStorage(CACHE_KEY, JSON.stringify(names));
+        setStorage(TIME_KEY, String(Date.now()));
+        setStorage(VERSION_KEY, SHOP_CACHE_VERSION);
+      }
+      return names;
+    } catch (e) {
+      return [];
+    }
   }
 
   let shopNamesPromise = null;
