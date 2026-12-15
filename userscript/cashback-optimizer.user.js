@@ -820,6 +820,26 @@
           if (root.matches(HEADER_SELECTOR)) queueHeader(root, forceVisible);
           root.querySelectorAll(HEADER_SELECTOR).forEach((el) => queueHeader(el, forceVisible));
         };
+        const handleMutations = (mutations) => {
+          for (const mutation of mutations) {
+            if (mutation.type === 'attributes') {
+              const target = mutation.target;
+              if (target.nodeType === 1 && target.classList.contains('visible') && (target.classList.contains('shop-area') || target.classList.contains('voucher-area'))) {
+                collectHeaders(target, true);
+              }
+              continue;
+            }
+            const target = mutation.target.nodeType === 1
+              ? mutation.target : mutation.target.parentElement;
+            const header = target?.closest(HEADER_SELECTOR);
+            if (header) {
+              queueHeader(header);
+            } else {
+              mutation.addedNodes.forEach((node) => collectHeaders(node));
+            }
+          }
+          scheduleHeaders();
+        };
         const drainQueue = (queue, budgetMs, maxBatch) => {
           const deadline = performance.now() + budgetMs;
           while (queue.size) {
@@ -830,8 +850,12 @@
               if (batch.length === maxBatch) break;
             }
             if (!batch.length) break;
+            // Fremde Mutationen, die bereits anstehen, nicht verwerfen.
+            const foreignRecords = observer ? observer.takeRecords() : [];
             enrich(batch);
-            observer?.takeRecords();
+            // Eigene Link-/MCC-Mutationen verwerfen, fremde danach normal verarbeiten.
+            if (observer) observer.takeRecords();
+            if (foreignRecords.length) handleMutations(foreignRecords);
             if (performance.now() >= deadline) break;
           }
         };
@@ -880,26 +904,7 @@
           collectHeaders(initialRoot, true);
         }
         scheduleHeaders();
-        observer = new MutationObserver((mutations) => {
-          for (const mutation of mutations) {
-            if (mutation.type === 'attributes') {
-              const target = mutation.target;
-              if (target.nodeType === 1 && target.classList.contains('visible') && (target.classList.contains('shop-area') || target.classList.contains('voucher-area'))) {
-                collectHeaders(target, true);
-              }
-              continue;
-            }
-            const target = mutation.target.nodeType === 1
-              ? mutation.target : mutation.target.parentElement;
-            const header = target?.closest(HEADER_SELECTOR);
-            if (header) {
-              queueHeader(header);
-            } else {
-              mutation.addedNodes.forEach((node) => collectHeaders(node));
-            }
-          }
-          scheduleHeaders();
-        });
+        observer = new MutationObserver(handleMutations);
         observer.observe(initialRoot, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
     }
 

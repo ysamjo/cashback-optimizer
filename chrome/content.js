@@ -86,12 +86,12 @@
     if (hostIndexCache.names !== names) hostIndexCache = { names, index: buildHostIndex(names) };
     const index = hostIndexCache.index;
     const hostWithoutWww = host.replace(/^www\./, '');
-    const directDomainMatch = index.get(normalize(hostWithoutWww));
+    const directDomainMatch = index.byName.get(normalize(hostWithoutWww));
     if (directDomainMatch) return directDomainMatch;
 
     const segments = host.split('.').filter((part) => !['www', 'de', 'com', 'net', 'shop', 'online', 'at', 'ch'].includes(part));
     for (const segment of segments) {
-      const match = index.get(normalize(segment));
+      const match = index.byKey.get(normalize(segment));
       if (match) return match;
     }
     return null;
@@ -782,14 +782,16 @@
 
   // Normalisierte Shop-Namen einmalig aufbauen, damit Host-Lookups O(1) statt O(Shops) sind.
   function buildHostIndex(names) {
-    const index = new Map();
+    const byName = new Map();
+    const byKey = new Map();
     for (const name of names) {
       const normName = normalize(name);
       const normShop = normalize(String(name || '').replace(/\.(de|com|eu|net|org|at|ch)$/i, ''));
-      if (!index.has(normName)) index.set(normName, name);
-      if (!index.has(normShop)) index.set(normShop, name);
+      if (!byName.has(normName)) byName.set(normName, name);
+      if (!byKey.has(normShop)) byKey.set(normShop, name);
+      if (!byKey.has(normName)) byKey.set(normName, name);
     }
-    return index;
+    return { byName, byKey };
   }
   let hostIndexCache = { names: null, index: null };
 
@@ -1116,6 +1118,26 @@
       if (root.matches(HEADER_SELECTOR)) queueHeader(root, forceVisible);
       root.querySelectorAll(HEADER_SELECTOR).forEach((el) => queueHeader(el, forceVisible));
     };
+    const handleMutations = (mutations) => {
+      for (const mutation of mutations) {
+        if (mutation.type === 'attributes') {
+          const target = mutation.target;
+          if (target.nodeType === 1 && target.classList.contains('visible') && (target.classList.contains('shop-area') || target.classList.contains('voucher-area'))) {
+            collectHeaders(target, true);
+          }
+          continue;
+        }
+        const target = mutation.target.nodeType === 1
+          ? mutation.target : mutation.target.parentElement;
+        const header = target?.closest(HEADER_SELECTOR);
+        if (header) {
+          queueHeader(header);
+        } else {
+          mutation.addedNodes.forEach((node) => collectHeaders(node));
+        }
+      }
+      scheduleHeaders();
+    };
     const drainQueue = (queue, budgetMs, maxBatch) => {
       const deadline = performance.now() + budgetMs;
       while (queue.size) {
@@ -1126,9 +1148,12 @@
           if (batch.length === maxBatch) break;
         }
         if (!batch.length) break;
+        // Fremde Mutationen, die bereits anstehen, nicht verwerfen.
+        const foreignRecords = observer ? observer.takeRecords() : [];
         enrich(batch);
-        // Eigene Link-/MCC-Mutationen nicht noch einmal durch den Observer laufen lassen.
-        observer?.takeRecords();
+        // Eigene Link-/MCC-Mutationen verwerfen, fremde danach normal verarbeiten.
+        if (observer) observer.takeRecords();
+        if (foreignRecords.length) handleMutations(foreignRecords);
         if (performance.now() >= deadline) break;
       }
     };
@@ -1178,26 +1203,7 @@
       collectHeaders(initialRoot, true);
     }
     scheduleHeaders();
-    observer = new MutationObserver((mutations) => {
-      for (const mutation of mutations) {
-        if (mutation.type === 'attributes') {
-          const target = mutation.target;
-          if (target.nodeType === 1 && target.classList.contains('visible') && (target.classList.contains('shop-area') || target.classList.contains('voucher-area'))) {
-            collectHeaders(target, true);
-          }
-          continue;
-        }
-        const target = mutation.target.nodeType === 1
-          ? mutation.target : mutation.target.parentElement;
-        const header = target?.closest(HEADER_SELECTOR);
-        if (header) {
-          queueHeader(header);
-        } else {
-          mutation.addedNodes.forEach((node) => collectHeaders(node));
-        }
-      }
-      scheduleHeaders();
-    });
+    observer = new MutationObserver(handleMutations);
     observer.observe(initialRoot, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
   }
 

@@ -46,14 +46,16 @@ function matchesDomain(host, domain) {
 }
 
 function buildHostIndex(names) {
-  const index = new Map();
+  const byName = new Map();
+  const byKey = new Map();
   for (const name of names) {
     const normName = normalize(name);
     const normShop = normalizeShop(name);
-    if (!index.has(normName)) index.set(normName, name);
-    if (!index.has(normShop)) index.set(normShop, name);
+    if (!byName.has(normName)) byName.set(normName, name);
+    if (!byKey.has(normShop)) byKey.set(normShop, name);
+    if (!byKey.has(normName)) byKey.set(normName, name);
   }
-  return index;
+  return { byName, byKey };
 }
 
 let hostIndexCache = { names: null, index: null };
@@ -66,12 +68,12 @@ function findShopByHost(host, names) {
   if (hostIndexCache.names !== names) hostIndexCache = { names, index: buildHostIndex(names) };
   const index = hostIndexCache.index;
   const hostWithoutWww = host.replace(/^www\./, '');
-  const directDomainMatch = index.get(normalize(hostWithoutWww));
+  const directDomainMatch = index.byName.get(normalize(hostWithoutWww));
   if (directDomainMatch) return directDomainMatch;
 
   const segments = host.split('.').filter((part) => !['www', 'de', 'com', 'net', 'shop', 'online', 'at', 'ch'].includes(part));
   for (const segment of segments) {
-    const match = index.get(normalize(segment));
+    const match = index.byKey.get(normalize(segment));
     if (match) return match;
   }
   return null;
