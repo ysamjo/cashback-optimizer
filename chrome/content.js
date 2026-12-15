@@ -83,18 +83,15 @@
       if (host === domain || host.endsWith(`.${domain}`)) return shopName;
     }
     if (!names?.length) return null;
+    if (hostIndexCache.names !== names) hostIndexCache = { names, index: buildHostIndex(names) };
+    const index = hostIndexCache.index;
     const hostWithoutWww = host.replace(/^www\./, '');
-    const directDomainMatch = names.find((name) => normalize(name) === normalize(hostWithoutWww));
+    const directDomainMatch = index.get(normalize(hostWithoutWww));
     if (directDomainMatch) return directDomainMatch;
 
     const segments = host.split('.').filter((part) => !['www', 'de', 'com', 'net', 'shop', 'online', 'at', 'ch'].includes(part));
     for (const segment of segments) {
-      const match = names.find((name) => {
-        const normName = normalize(name);
-        const normShop = normalize(String(name || '').replace(/\.(de|com|eu|net|org|at|ch)$/i, ''));
-        const normSeg = normalize(segment);
-        return normShop === normSeg || normName === normSeg;
-      });
+      const match = index.get(normalize(segment));
       if (match) return match;
     }
     return null;
@@ -130,15 +127,15 @@
       });
   }
 
+  const NORMALIZE_SPECIAL = { 'ä': 'ae', 'ö': 'oe', 'ü': 'ue', 'ß': 'ss' };
+  const normalizeCache = new Map();
   function normalize(s) {
-    return s
-      ? s.toLowerCase()
-          .replace(/ä/g, 'ae')
-          .replace(/ö/g, 'oe')
-          .replace(/ü/g, 'ue')
-          .replace(/ß/g, 'ss')
-          .replace(/[^a-z0-9]/g, '')
-      : '';
+    if (!s) return '';
+    let cached = normalizeCache.get(s);
+    if (cached !== undefined) return cached;
+    cached = s.toLowerCase().replace(/[äöüß]|[^a-z0-9]/g, (ch) => NORMALIZE_SPECIAL[ch] || '');
+    if (normalizeCache.size < 4096) normalizeCache.set(s, cached);
+    return cached;
   }
 
   function escapeHtml(str) {
@@ -783,6 +780,19 @@
     return map.get(normalize(val)) || null;
   }
 
+  // Normalisierte Shop-Namen einmalig aufbauen, damit Host-Lookups O(1) statt O(Shops) sind.
+  function buildHostIndex(names) {
+    const index = new Map();
+    for (const name of names) {
+      const normName = normalize(name);
+      const normShop = normalize(String(name || '').replace(/\.(de|com|eu|net|org|at|ch)$/i, ''));
+      if (!index.has(normName)) index.set(normName, name);
+      if (!index.has(normShop)) index.set(normShop, name);
+    }
+    return index;
+  }
+  let hostIndexCache = { names: null, index: null };
+
   function runLinker() {
     if (!isCashbackOptimizerContext()) return;
 
@@ -825,6 +835,13 @@
         ::-webkit-scrollbar-corner { background: transparent !important; }
       `;
       (document.head || document.documentElement).appendChild(overlayStyle);
+    }
+
+    if (!document.getElementById('cb-optimizer-link-style')) {
+      const linkStyle = document.createElement('style');
+      linkStyle.id = 'cb-optimizer-link-style';
+      linkStyle.textContent = 'a.optimizer-link{color:inherit !important;text-decoration:none !important;border-bottom:1px dotted gray !important;}a.optimizer-link.cb-clickable{cursor:pointer;}';
+      (document.head || document.documentElement).appendChild(linkStyle);
     }
 
     if (!isMobileUA()) {
@@ -940,13 +957,14 @@
         return `https://${MAIN_DOMAIN}/?filter=${enc(filterTerm)}`;
       }
 
-      let url = findLinkInMap(bcLinksMap, text) || findLinkInMap(directLinksMap, text);
+      const normalizedText = normalize(text);
+      let url = bcLinksMap.get(normalizedText) || directLinksMap.get(normalizedText);
       if (url) return url;
 
       if (urlBuilders[text]) return urlBuilders[text](searchName, isVoucherSection);
       if (text.includes("Dealwise")) return `https://www.dealwise.de/results/${enc(searchName)}`;
 
-      const lucky = findLinkInMap(luckyDomainsMap, text);
+      const lucky = luckyDomainsMap.get(normalizedText);
       if (lucky) return `https://duckduckgo.com/?q=!ducky+${enc(searchName)}+site:${lucky}`;
 
       if (isVoucherSection) return `https://${MAIN_DOMAIN}/?filter=${enc(text)}`;
@@ -957,9 +975,8 @@
       const a = document.createElement('a');
       a.href = href;
       a.className = 'optimizer-link';
-      a.style.cssText = 'color:inherit !important; text-decoration:none !important; border-bottom:1px dotted gray !important;';
       if (onClick) {
-        a.style.cursor = 'pointer';
+        a.classList.add('cb-clickable');
         a.addEventListener('click', onClick);
       }
       while (el.firstChild) a.appendChild(el.firstChild);
@@ -1080,6 +1097,7 @@
     const pendingDeferred = new Set();
     let framePending = false;
     let idlePending = false;
+    let observer = null;
     const isInVisibleSection = (el) => {
       const area = el.closest('.shop-area, .voucher-area');
       return !area || area.classList.contains('visible');
@@ -1109,6 +1127,8 @@
         }
         if (!batch.length) break;
         enrich(batch);
+        // Eigene Link-/MCC-Mutationen nicht noch einmal durch den Observer laufen lassen.
+        observer?.takeRecords();
         if (performance.now() >= deadline) break;
       }
     };
@@ -1151,23 +1171,14 @@
     const firstArea = visibleAreas.length ? null : initialRoot.querySelector('.shop-area, .voucher-area');
     const usesHiddenAreas = visibleAreas.length > 0 || (firstArea && getComputedStyle(firstArea).display === 'none');
     if (usesHiddenAreas) {
+      // Versteckte Bereiche erst anreichern, wenn sie sichtbar werden (class="visible").
+      // Der MutationObserver unten übernimmt das; so bleibt der Leerlauf auf großen Seiten frei.
       visibleAreas.forEach((area) => collectHeaders(area, true));
-      const queueHidden = () => {
-        initialRoot.querySelectorAll('.shop-area:not(.visible), .voucher-area:not(.visible)').forEach((area) => {
-          collectHeaders(area, false);
-        });
-        scheduleHeaders();
-      };
-      if (typeof requestIdleCallback === 'function') {
-        requestIdleCallback(queueHidden, { timeout: 800 });
-      } else {
-        setTimeout(queueHidden, 80);
-      }
     } else {
       collectHeaders(initialRoot, true);
     }
     scheduleHeaders();
-    const observer = new MutationObserver((mutations) => {
+    observer = new MutationObserver((mutations) => {
       for (const mutation of mutations) {
         if (mutation.type === 'attributes') {
           const target = mutation.target;

@@ -49,8 +49,9 @@ let cachedShopNames = [];
 let detectedShop = null;
 let selectedSearchIndex = -1;
 
+const NORMALIZE_SPECIAL = { 'ä': 'ae', 'ö': 'oe', 'ü': 'ue', 'ß': 'ss' };
 function normalize(value) {
-  return String(value || '').toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').replace(/[^a-z0-9]/g, '');
+  return String(value || '').toLowerCase().replace(/[äöüß]|[^a-z0-9]/g, (ch) => NORMALIZE_SPECIAL[ch] || '');
 }
 function normalizeShop(value) {
   return normalize(String(value || '').replace(/\.(de|com|eu|net|org|at|ch)$/i, ''));
@@ -66,15 +67,29 @@ function isExcludedUrl(url, excludedDomains) {
   const target = `${parsed.hostname}${parsed.pathname}`.toLowerCase();
   return excludedDomains.some((entry) => target.includes(String(entry).toLowerCase()));
 }
+function buildHostIndex(names) {
+  const index = new Map();
+  for (const name of names) {
+    const normName = normalize(name);
+    const normShop = normalizeShop(name);
+    if (!index.has(normName)) index.set(normName, name);
+    if (!index.has(normShop)) index.set(normShop, name);
+  }
+  return index;
+}
+let hostIndexCache = { names: null, index: null };
 function findShopByHost(host, names) {
   for (const [domain, shop] of Object.entries(HOST_OVERRIDES)) if (matchesDomain(host, domain)) return shop;
+  if (!names?.length) return null;
+  if (hostIndexCache.names !== names) hostIndexCache = { names, index: buildHostIndex(names) };
+  const index = hostIndexCache.index;
   const hostWithoutWww = host.replace(/^www\./, '');
-  const directDomainMatch = names.find((name) => normalize(name) === normalize(hostWithoutWww));
+  const directDomainMatch = index.get(normalize(hostWithoutWww));
   if (directDomainMatch) return directDomainMatch;
 
   const segments = host.split('.').filter((part) => !['www', 'de', 'com', 'net', 'shop', 'online', 'at', 'ch'].includes(part));
   for (const segment of segments) {
-    const match = names.find((name) => normalizeShop(name) === normalize(segment) || normalize(name) === normalize(segment));
+    const match = index.get(normalize(segment));
     if (match) return match;
   }
   return null;
@@ -228,13 +243,20 @@ function escapeRegex(string) {
   return string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+let normalizedShopNames = [];
+let normalizedShopNamesSource = null;
 function filterShops(query) {
   const qNorm = normalize(query);
   if (!qNorm) return [];
+  if (normalizedShopNamesSource !== cachedShopNames) {
+    normalizedShopNamesSource = cachedShopNames;
+    normalizedShopNames = cachedShopNames.map(normalize);
+  }
   const starts = [];
   const contains = [];
-  for (const name of cachedShopNames) {
-    const nNorm = normalize(name);
+  for (let i = 0; i < cachedShopNames.length; i++) {
+    const name = cachedShopNames[i];
+    const nNorm = normalizedShopNames[i];
     if (nNorm.startsWith(qNorm)) starts.push(name);
     else if (nNorm.includes(qNorm)) contains.push(name);
     if (starts.length + contains.length >= 10) break;

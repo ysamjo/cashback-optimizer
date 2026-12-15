@@ -23,10 +23,19 @@
     function setStorage(k,v){ try{GM_setValue(k,v)}catch(e){localStorage.setItem(k,v)} }
     function getStorage(k){ try{return GM_getValue(k)}catch(e){return localStorage.getItem(k)} }
 
+    const NORMALIZE_SPECIAL = { 'ä': 'ae', 'ö': 'oe', 'ü': 'ue', 'ß': 'ss' };
+    const normalizeCache = new Map();
+    function normalize(value) {
+        const str = String(value || '');
+        if (!str) return '';
+        let cached = normalizeCache.get(str);
+        if (cached !== undefined) return cached;
+        cached = str.toLowerCase().replace(/[äöüß]|[^a-z0-9]/g, (ch) => NORMALIZE_SPECIAL[ch] || '');
+        if (normalizeCache.size < 4096) normalizeCache.set(str, cached);
+        return cached;
+    }
     function normalizePaybackName(value) {
-        return String(value || '').toLowerCase()
-            .replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
-            .replace(/[^a-z0-9]/g, '');
+        return normalize(value);
     }
 
     const CB_PREFIX = "l-bank";
@@ -655,10 +664,13 @@
                     border-color: #4a5d78 !important;
                 }
             }
+            a.optimizer-link {
+                color: inherit !important;
+                text-decoration: none !important;
+                border-bottom: 1px dotted gray !important;
+            }
         `;
         document.head.appendChild(style);
-
-        const linkStyle = "color:inherit; text-decoration:none; border-bottom: 1px dotted gray;";
 
         const HEADER_SELECTOR = '.shop-area-header.filter-tag, .voucher-area-header.filter-tag, .item-name';
         const LINK_SELECTOR = 'a';
@@ -692,7 +704,7 @@
             const a = document.createElement('a');
             a.href = url;
             a.target = '_blank';
-            a.style.cssText = linkStyle;
+            a.className = 'optimizer-link';
             while (el.firstChild) a.appendChild(el.firstChild);
             el.appendChild(a);
             return a;
@@ -789,6 +801,7 @@
         const pendingDeferred = new Set();
         let framePending = false;
         let idlePending = false;
+        let observer = null;
         const isInVisibleSection = (el) => {
           const area = el.closest('.shop-area, .voucher-area');
           return !area || area.classList.contains('visible');
@@ -818,6 +831,7 @@
             }
             if (!batch.length) break;
             enrich(batch);
+            observer?.takeRecords();
             if (performance.now() >= deadline) break;
           }
         };
@@ -860,25 +874,13 @@
         const firstArea = visibleAreas.length ? null : initialRoot.querySelector('.shop-area, .voucher-area');
         const usesHiddenAreas = visibleAreas.length > 0 || (firstArea && getComputedStyle(firstArea).display === 'none');
         if (usesHiddenAreas) {
+          // Versteckte Bereiche erst anreichern, wenn sie sichtbar werden; der Observer übernimmt das.
           visibleAreas.forEach((area) => collectHeaders(area, true));
-          scheduleHeaders();
-          // Versteckte Bereiche erst nach den ersten Frames sammeln, damit der Main-Thread nicht blockiert.
-          const queueHidden = () => {
-            initialRoot.querySelectorAll('.shop-area:not(.visible), .voucher-area:not(.visible)').forEach((area) => {
-              collectHeaders(area, false);
-            });
-            scheduleHeaders();
-          };
-          if (typeof requestIdleCallback === 'function') {
-            requestIdleCallback(queueHidden, { timeout: 800 });
-          } else {
-            setTimeout(queueHidden, 80);
-          }
         } else {
           collectHeaders(initialRoot, true);
-          scheduleHeaders();
         }
-        const observer = new MutationObserver((mutations) => {
+        scheduleHeaders();
+        observer = new MutationObserver((mutations) => {
           for (const mutation of mutations) {
             if (mutation.type === 'attributes') {
               const target = mutation.target;
@@ -909,7 +911,6 @@
         const ignore = [MAIN_DOMAIN, "google.", "bing.", "localhost", "127.0.0.1"];
         if (ignore.some(d => location.href.includes(d))) return;
 
-        function normalize(s) { return s ? s.toLowerCase().replace(/ä/g,'ae').replace(/ö/g,'oe').replace(/ü/g,'ue').replace(/ß/g,'ss').replace(/[^a-z0-9]/g,'') : ''; }
         function normalizeShop(s) { return normalize(String(s || '').replace(/\.(de|com|eu|net|org|at|ch)$/i, '')); }
 
         function decodeHTML(s) {
