@@ -1,10 +1,12 @@
 // ==UserScript==
-// @name         Cashback-Optimizer Suite (v4.62 - TLD Recognition & DDG Ducky)
+// @name         Cashback-Optimizer Suite
 // @namespace    http://tampermonkey.net/
-// @version      4.62
+// @version      1.5.4
 // @description  TLD Recognition, DuckDuckGo Ducky Links, Dark Mode Support, iOS Stable, Full Link Support
 // @author       ruler
 // @match        *://*/*
+// @updateURL    https://raw.githubusercontent.com/ysamjo/cashback-optimizer/main/userscript/cashback-optimizer.user.js
+// @downloadURL  https://raw.githubusercontent.com/ysamjo/cashback-optimizer/main/userscript/cashback-optimizer.user.js
 // @grant        GM_xmlhttpRequest
 // @grant        GM_setValue
 // @grant        GM_getValue

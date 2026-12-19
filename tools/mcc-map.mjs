@@ -3,6 +3,7 @@
 //
 // Aufrufe:
 //   node tools/mcc-map.mjs            # JS-Literal ausgeben
+//   node tools/mcc-map.mjs --write    # Map in alle drei Client-Dateien schreiben
 //   node tools/mcc-map.mjs --report   # Treffer/Lücken gegen cashback-optimizer.de
 //   node tools/mcc-map.mjs --check    # drei Client-Dateien vergleichen
 //
@@ -129,11 +130,31 @@ function resolveMap(shops) {
   return { map, matchedRows };
 }
 
-function render(map) {
+function render(map, indent = { entry: '    ', close: '  ' }) {
   const lines = Object.entries(map)
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([key, info]) => `    ${JSON.stringify(key)}: { mcc: ${JSON.stringify(info.mcc)}, channel: ${JSON.stringify(info.channel)}, category: ${JSON.stringify(info.category)} },`);
-  return `const SHOP_MCC = {\n${lines.join('\n')}\n  };`;
+    .map(([key, info]) => `${indent.entry}${JSON.stringify(key)}: { mcc: ${JSON.stringify(info.mcc)}, channel: ${JSON.stringify(info.channel)}, category: ${JSON.stringify(info.category)} },`);
+  return `const SHOP_MCC = {\n${lines.join('\n')}\n${indent.close}};`;
+}
+
+// Schreibt die Map in alle drei Client-Dateien und behält die jeweilige
+// Einrückung bei. So bleiben Erweiterung, Userscript und Android-Asset gleich.
+function write(map) {
+  for (const file of CLIENT_FILES) {
+    const full = path.join(ROOT, file);
+    const source = fs.readFileSync(full, 'utf8');
+    const start = source.indexOf(MAP_START);
+    if (start < 0) throw new Error(`${file}: ${MAP_START} nicht gefunden`);
+    const end = source.indexOf('};', start);
+    if (end < 0) throw new Error(`${file}: Ende des Map-Blocks nicht gefunden`);
+    const block = source.slice(start, end + 2);
+    const entryIndent = (block.match(/\n([ \t]+)"/) || [null, '    '])[1];
+    const closeIndent = source.slice(source.lastIndexOf('\n', end) + 1, end);
+    const rendered = render(map, { entry: entryIndent, close: closeIndent });
+    const updated = source.slice(0, start) + rendered + source.slice(end + 2);
+    if (updated !== source) fs.writeFileSync(full, updated);
+  }
+  console.log(`MCC-Map in ${CLIENT_FILES.length} Dateien geschrieben: ${Object.keys(map).length} Einträge.`);
 }
 
 function extractEmbeddedBlock(file) {
@@ -184,7 +205,9 @@ if (mode === '--check') {
 } else {
   const shops = await cboShopNames();
   const { map, matchedRows } = resolveMap(shops);
-  if (mode === '--report') {
+  if (mode === '--write') {
+    write(map);
+  } else if (mode === '--report') {
     const rows = readRows();
     const unused = rows.filter((row) => !matchedRows.has(row.name));
     console.log(`cashback-optimizer-Shops: ${shops.length} | MCC-Zuordnungen: ${Object.keys(map).length}`);

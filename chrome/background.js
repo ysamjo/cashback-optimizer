@@ -25,6 +25,10 @@ const SHOP_CACHE_VERSION = '2';
 const SHOP_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 // Nach einem Fehltreffer wird höchstens alle 10 Minuten frisch nachgeladen.
 const SHOP_REVALIDATE_COOLDOWN_MS = 10 * 60 * 1000;
+// Eine neue Liste, die deutlich kürzer als der gespeicherte Stand ist, gilt als
+// unvollständig. Dann bleibt der alte Stand aktiv und das Popup zeigt einen Hinweis.
+const SHOP_LIST_MIN_RATIO = 0.5;
+const SHOP_LIST_MIN_SAFE_COUNT = 20;
 
 let namesPromise = null;
 let shopNamesInMemory = null;
@@ -99,6 +103,15 @@ function parseShopNames(html) {
   return [...new Set(names)];
 }
 
+async function readStoredShopNames() {
+  const cache = await chrome.storage.local.get(['cb_optimizer_names']);
+  try {
+    const names = JSON.parse(cache.cb_optimizer_names || '[]');
+    if (Array.isArray(names)) return names;
+  } catch {}
+  return [];
+}
+
 async function readCachedShopNames() {
   const cache = await chrome.storage.local.get(['cb_optimizer_names', 'cb_optimizer_time', 'cb_optimizer_cache_version']);
   if (cache.cb_optimizer_cache_version !== SHOP_CACHE_VERSION) return null;
@@ -115,14 +128,22 @@ async function fetchShopNames() {
   const response = await fetch(MAIN_URL, { credentials: 'omit', cache: 'no-cache' });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const names = parseShopNames(await response.text());
-  // Eine leere oder unvollständige Antwort wird nicht gespeichert.
-  if (names.length > 0) {
+  // Eine leere Antwort wird nicht gespeichert.
+  if (names.length === 0) return names;
+  const previous = await readStoredShopNames();
+  if (previous.length >= SHOP_LIST_MIN_SAFE_COUNT && names.length < previous.length * SHOP_LIST_MIN_RATIO) {
+    // Unvollständige Antwort: alten Stand behalten und im Popup warnen.
     await chrome.storage.local.set({
-      cb_optimizer_names: JSON.stringify(names),
-      cb_optimizer_time: String(Date.now()),
-      cb_optimizer_cache_version: SHOP_CACHE_VERSION
+      cb_optimizer_incomplete: JSON.stringify({ found: names.length, expected: previous.length, time: Date.now() })
     });
+    return previous;
   }
+  await chrome.storage.local.set({
+    cb_optimizer_names: JSON.stringify(names),
+    cb_optimizer_time: String(Date.now()),
+    cb_optimizer_cache_version: SHOP_CACHE_VERSION,
+    cb_optimizer_incomplete: ''
+  });
   return names;
 }
 
@@ -168,7 +189,9 @@ async function clearShopNamesCache() {
   shopNamesInMemory = null;
   namesPromise = null;
   lastRevalidateAt = 0;
-  await chrome.storage.local.remove(['cb_optimizer_names', 'cb_optimizer_time', 'cb_optimizer_cache_version']);
+  // Namen und Formatversion bleiben erhalten, damit eine unvollständige
+  // Antwort erkannt und im Popup angezeigt werden kann.
+  await chrome.storage.local.remove(['cb_optimizer_time']);
 }
 
 async function shopCacheInfo() {
@@ -179,10 +202,12 @@ async function shopCacheInfo() {
     if (Array.isArray(parsed)) count = parsed.length;
   } catch {}
   const time = Number(cache.cb_optimizer_time || 0);
+  const incomplete = await chrome.storage.local.get(['cb_optimizer_incomplete']);
   return {
     count,
     ageMs: time ? Date.now() - time : null,
-    versionMatches: cache.cb_optimizer_cache_version === SHOP_CACHE_VERSION
+    versionMatches: cache.cb_optimizer_cache_version === SHOP_CACHE_VERSION,
+    incomplete: incomplete.cb_optimizer_incomplete || null
   };
 }
 
@@ -199,11 +224,35 @@ async function getSettings() {
   return settings;
 }
 
-// Nur Host und Pfad prüfen – niemals Query oder Fragment. Sonst schaltet ein
-// Affiliate-Parameter wie ?utm_source=mydealz.de die Erkennung auf der
-// Zielseite ab, obwohl die Seite selbst nicht ausgeschlossen ist.
-function exclusionTarget(parsed) {
-  return `${parsed.hostname}${parsed.pathname}`.toLowerCase();
+// Prüft einen Ausschlusseintrag an der Host-/Pfadgrenze:
+//  - "mydealz.de" trifft die Domain und ihre Subdomains, nicht "notmydealz.de".
+//  - "amazon." (Punkt am Ende) oder "signin.ebay." trifft nur ganze Host-Labels.
+//  - "netflix.com/watch" trifft zusätzlich nur den Pfad "/watch" und darunter.
+// Nur Host und Pfad zählen – Affiliate-Parameter wie ?utm_source=mydealz.de
+// dürfen die Erkennung auf der Zielseite nicht abschalten.
+function matchesExclusion(entry, host, pathname) {
+  let raw = String(entry || '').trim().toLowerCase().replace(/^[a-z][a-z0-9+.-]*:\/\//, '').split(/[?#]/)[0];
+  if (!raw) return false;
+  const slash = raw.indexOf('/');
+  const hostPart = slash >= 0 ? raw.slice(0, slash) : raw;
+  const pathPart = slash >= 0 ? raw.slice(slash) : '';
+  if (!hostPart) return false;
+
+  if (!hostPart.includes('.') || hostPart.endsWith('.')) {
+    const labels = hostPart.replace(/\.$/, '').split('.').filter(Boolean);
+    const hostLabels = host.split('.');
+    let hostMatch = false;
+    for (let i = 0; i + labels.length <= hostLabels.length; i += 1) {
+      if (labels.every((label, j) => hostLabels[i + j] === label)) { hostMatch = true; break; }
+    }
+    if (!hostMatch) return false;
+  } else if (host !== hostPart && !host.endsWith(`.${hostPart}`)) {
+    return false;
+  }
+
+  if (!pathPart || pathPart === '/') return true;
+  const cleanPath = pathPart.length > 1 ? pathPart.replace(/\/$/, '') : pathPart;
+  return pathname === cleanPath || pathname.startsWith(`${cleanPath}/`);
 }
 
 function isExcludedUrl(url, excludedDomains) {
@@ -213,8 +262,8 @@ function isExcludedUrl(url, excludedDomains) {
   const host = parsed.hostname.toLowerCase();
   if (matchesDomain(host, 'store.google.com')) return false;
   if (/(^|\.)google\./i.test(host)) return true;
-  const target = exclusionTarget(parsed);
-  return excludedDomains.some((entry) => target.includes(entry));
+  const pathname = parsed.pathname.toLowerCase();
+  return excludedDomains.some((entry) => matchesExclusion(entry, host, pathname));
 }
 
 async function setBadge(tabId, shop) {

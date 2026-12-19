@@ -1,4 +1,4 @@
-# Cashback-Optimizer Suite 1.5.3
+# Cashback-Optimizer Suite 1.5.4
 
 Chrome öffnen: `chrome://extensions` → Entwicklermodus → **Entpackte Erweiterung laden** → diesen Ordner auswählen.
 
@@ -13,6 +13,8 @@ Unter **Shop-Liste** in den Einstellungen stehen die Anzahl der geladenen Shops 
 Unter **Anzeige** kann alternativ das bisherige Popup unten rechts auf der Webseite aktiviert werden.
 
 Das bisherige Tampermonkey-Script deaktivieren, damit die Funktionen nicht doppelt ausgeführt werden. Nach Einstellungsänderungen offene Shopseiten neu laden.
+
+Version 1.5.4: Ausschlüsse prüfen Domain und Pfad an der Host-Grenze (ein Eintrag wie `mydealz.de` trifft nicht mehr `notmydealz.de`). Antwortet die Shop-Seite mit deutlich weniger Shops als zuletzt, bleibt der alte Stand aktiv und die Einstellungen zeigen einen Hinweis. Userscript und Android-Asset sind auf derselben Version.
 
 Version 1.5.3: Der Link-Enricher startet auf cashback-optimizer.de bereits am Ende des DOM-Aufbaus, speichert Shop-Namen pro Bereich zwischen und fügt Links in Zeitbudget-Batches ein. Die Android-App injiziert das Userscript beim ersten sichtbaren Seitenaufbau.
 
@@ -29,3 +31,16 @@ Die PAYBACK-Zuordnung wird mit `node tools/payback-shop-ids.mjs` neu erzeugt. `-
 Version 1.4.7: Dynamische Link-Ergänzungen verarbeiten nur geänderte Überschriften, gebündelt in maximal 50 Elementen pro Browser-Frame.
 
 Performance-/Regressionsprüfung (Ego Lite): `ego-browser nodejs < tools/verify-link-performance.mjs` aus dem Repository. Der Test vergleicht den Linker mit Commit `24bfc70` auf einer isolierten Testseite mit 1.300 Anbieterüberschriften. Bei zehn fremden DOM-Änderungen sinkt die Zahl erneut geprüfter Überschriften von 13.010 auf 0; dies ist eine Aufwandsmessung, keine Messung der gesamten Ladezeit. Geprüft werden außerdem neue Container, Text-Ersetzungen, entfernte Knoten und doppelte Links in Erweiterung, Userscript und Android-Asset.
+
+## Entwicklung
+
+`npm run verify` prüft ohne Netzwerk und ohne Browser: gleiche Versionsstände, identisches Userscript/Android-Asset, MCC- und PAYBACK-Maps in allen drei Clients sowie die Ausschlusslogik. GitHub Actions führt das bei jedem Push und Pull Request aus.
+
+- `npm run generate:mcc` ersetzt die MCC-Map in allen drei Clients aus `data/mcc-merchants.tsv`.
+- `npm run generate:payback` ersetzt die PAYBACK-IDs in allen drei Clients.
+- Browser-Tests: `ego-browser nodejs < tools/verify-extension.mjs` und `ego-browser nodejs < tools/verify-link-performance.mjs`.
+
+## Datenschutz und Lizenz
+
+- Datenschutzerklärung: [PRIVACY.md](../PRIVACY.md)
+- Lizenzstatus: [LICENSE](../LICENSE) (eigene Ergänzungen, Rechte an den Original-Inhalten bei Tobias Loka).

@@ -34,6 +34,9 @@ const SHOP_CACHE_VERSION = '2';
 const SHOP_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 // Bei einem Fehltreffer wird nur neu geladen, wenn die Liste älter als das hier ist.
 const SHOP_REVALIDATE_MIN_AGE_MS = 30 * 60 * 1000;
+// Muss mit background.js übereinstimmen: kürzere Listen gelten als unvollständig.
+const SHOP_LIST_MIN_RATIO = 0.5;
+const SHOP_LIST_MIN_SAFE_COUNT = 20;
 
 const elements = Object.fromEntries(Object.keys(DEFAULTS).map((id) => [id, document.getElementById(id)]));
 const cashbackView = document.getElementById('cashbackView');
@@ -57,15 +60,44 @@ function normalizeShop(value) {
   return normalize(String(value || '').replace(/\.(de|com|eu|net|org|at|ch)$/i, ''));
 }
 function matchesDomain(host, domain) { return host === domain || host.endsWith(`.${domain}`); }
+// Prüft einen Ausschlusseintrag an der Host-/Pfadgrenze:
+//  - "mydealz.de" trifft die Domain und ihre Subdomains, nicht "notmydealz.de".
+//  - "amazon." (Punkt am Ende) oder "signin.ebay." trifft nur ganze Host-Labels.
+//  - "netflix.com/watch" trifft zusätzlich nur den Pfad "/watch" und darunter.
+// Nur Host und Pfad zählen – Affiliate-Parameter wie ?utm_source=mydealz.de
+// dürfen die Erkennung auf der Zielseite nicht abschalten.
+function matchesExclusion(entry, host, pathname) {
+  let raw = String(entry || '').trim().toLowerCase().replace(/^[a-z][a-z0-9+.-]*:\/\//, '').split(/[?#]/)[0];
+  if (!raw) return false;
+  const slash = raw.indexOf('/');
+  const hostPart = slash >= 0 ? raw.slice(0, slash) : raw;
+  const pathPart = slash >= 0 ? raw.slice(slash) : '';
+  if (!hostPart) return false;
+
+  if (!hostPart.includes('.') || hostPart.endsWith('.')) {
+    const labels = hostPart.replace(/\.$/, '').split('.').filter(Boolean);
+    const hostLabels = host.split('.');
+    let hostMatch = false;
+    for (let i = 0; i + labels.length <= hostLabels.length; i += 1) {
+      if (labels.every((label, j) => hostLabels[i + j] === label)) { hostMatch = true; break; }
+    }
+    if (!hostMatch) return false;
+  } else if (host !== hostPart && !host.endsWith(`.${hostPart}`)) {
+    return false;
+  }
+
+  if (!pathPart || pathPart === '/') return true;
+  const cleanPath = pathPart.length > 1 ? pathPart.replace(/\/$/, '') : pathPart;
+  return pathname === cleanPath || pathname.startsWith(`${cleanPath}/`);
+}
+
 function isExcludedUrl(url, excludedDomains) {
   const parsed = new URL(url);
   const host = parsed.hostname.toLowerCase();
   if (host === 'store.google.com' || host.endsWith('.store.google.com')) return false;
   if (/(^|\.)google\./i.test(host)) return true;
-  // Nur Host und Pfad prüfen – Query-Parameter wie ?utm_source=mydealz.de
-  // dürfen die Erkennung auf der Zielseite nicht abschalten.
-  const target = `${parsed.hostname}${parsed.pathname}`.toLowerCase();
-  return excludedDomains.some((entry) => target.includes(String(entry).toLowerCase()));
+  const pathname = parsed.pathname.toLowerCase();
+  return excludedDomains.some((entry) => matchesExclusion(entry, host, pathname));
 }
 function buildHostIndex(names) {
   const byName = new Map();
@@ -110,14 +142,28 @@ async function fetchShopNames() {
     if (clean) names.push(clean);
   }
   const uniqueNames = [...new Set(names)];
-  if (uniqueNames.length > 0) {
-    cachedShopNames = uniqueNames;
+  if (uniqueNames.length === 0) return uniqueNames;
+  let previous = [];
+  try {
+    const stored = await chrome.storage.local.get(['cb_optimizer_names']);
+    const parsed = JSON.parse(stored.cb_optimizer_names || '[]');
+    if (Array.isArray(parsed)) previous = parsed;
+  } catch {}
+  if (previous.length >= SHOP_LIST_MIN_SAFE_COUNT && uniqueNames.length < previous.length * SHOP_LIST_MIN_RATIO) {
+    // Unvollständige Antwort: alten Stand behalten und in den Einstellungen warnen.
     await chrome.storage.local.set({
-      cb_optimizer_names: JSON.stringify(uniqueNames),
-      cb_optimizer_time: String(Date.now()),
-      cb_optimizer_cache_version: SHOP_CACHE_VERSION
+      cb_optimizer_incomplete: JSON.stringify({ found: uniqueNames.length, expected: previous.length, time: Date.now() })
     });
+    cachedShopNames = previous;
+    return previous;
   }
+  cachedShopNames = uniqueNames;
+  await chrome.storage.local.set({
+    cb_optimizer_names: JSON.stringify(uniqueNames),
+    cb_optimizer_time: String(Date.now()),
+    cb_optimizer_cache_version: SHOP_CACHE_VERSION,
+    cb_optimizer_incomplete: ''
+  });
   return uniqueNames;
 }
 
@@ -171,7 +217,7 @@ function formatCacheAge(ms) {
 async function renderShopCacheInfo() {
   const info = document.getElementById('shopCacheInfo');
   if (!info) return;
-  const cache = await chrome.storage.local.get(['cb_optimizer_names', 'cb_optimizer_time', 'cb_optimizer_cache_version']);
+  const cache = await chrome.storage.local.get(['cb_optimizer_names', 'cb_optimizer_time', 'cb_optimizer_cache_version', 'cb_optimizer_incomplete']);
   let count = 0;
   try {
     const parsed = JSON.parse(cache.cb_optimizer_names || '[]');
@@ -182,7 +228,14 @@ async function renderShopCacheInfo() {
     return;
   }
   const age = cache.cb_optimizer_time ? Date.now() - Number(cache.cb_optimizer_time) : null;
-  info.textContent = `${count} Shops · ${formatCacheAge(age)}`;
+  let warning = '';
+  try {
+    const incomplete = JSON.parse(cache.cb_optimizer_incomplete || 'null');
+    if (incomplete && incomplete.expected) {
+      warning = ` · Letzte Antwort wirkte unvollständig (${incomplete.found} statt ${incomplete.expected} Shops) – alter Stand bleibt aktiv.`;
+    }
+  } catch {}
+  info.textContent = `${count} Shops · ${formatCacheAge(age)}${warning}`;
 }
 function transitionViews(from, to) {
   if (from.classList.contains('hidden') || !to.classList.contains('hidden')) return;

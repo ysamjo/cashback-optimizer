@@ -68,14 +68,43 @@
     'booking.com': 'Booking.com'
   };
 
+  // Prüft einen Ausschlusseintrag an der Host-/Pfadgrenze:
+  //  - "mydealz.de" trifft die Domain und ihre Subdomains, nicht "notmydealz.de".
+  //  - "amazon." (Punkt am Ende) oder "signin.ebay." trifft nur ganze Host-Labels.
+  //  - "netflix.com/watch" trifft zusätzlich nur den Pfad "/watch" und darunter.
+  // Nur Host und Pfad zählen – Affiliate-Parameter wie ?utm_source=mydealz.de
+  // dürfen die Erkennung auf der Zielseite nicht abschalten.
+  function matchesExclusion(entry, host, pathname) {
+    let raw = String(entry || '').trim().toLowerCase().replace(/^[a-z][a-z0-9+.-]*:\/\//, '').split(/[?#]/)[0];
+    if (!raw) return false;
+    const slash = raw.indexOf('/');
+    const hostPart = slash >= 0 ? raw.slice(0, slash) : raw;
+    const pathPart = slash >= 0 ? raw.slice(slash) : '';
+    if (!hostPart) return false;
+
+    if (!hostPart.includes('.') || hostPart.endsWith('.')) {
+      const labels = hostPart.replace(/\.$/, '').split('.').filter(Boolean);
+      const hostLabels = host.split('.');
+      let hostMatch = false;
+      for (let i = 0; i + labels.length <= hostLabels.length; i += 1) {
+        if (labels.every((label, j) => hostLabels[i + j] === label)) { hostMatch = true; break; }
+      }
+      if (!hostMatch) return false;
+    } else if (host !== hostPart && !host.endsWith(`.${hostPart}`)) {
+      return false;
+    }
+
+    if (!pathPart || pathPart === '/') return true;
+    const cleanPath = pathPart.length > 1 ? pathPart.replace(/\/$/, '') : pathPart;
+    return pathname === cleanPath || pathname.startsWith(`${cleanPath}/`);
+  }
+
   function isExcludedPage() {
     const host = location.hostname.toLowerCase();
     if (host === 'store.google.com' || host.endsWith('.store.google.com')) return false;
     if (/(^|\.)google\./i.test(host)) return true;
-    // Nur Host und Pfad prüfen – Query-Parameter wie ?utm_source=mydealz.de
-    // dürfen die Erkennung auf der Zielseite nicht abschalten.
-    const target = (location.hostname + location.pathname).toLowerCase();
-    return EXCLUDED_DOMAINS.some((entry) => target.includes(entry));
+    const pathname = location.pathname.toLowerCase();
+    return EXCLUDED_DOMAINS.some((entry) => matchesExclusion(entry, host, pathname));
   }
 
   function findShopByHost(host, names) {

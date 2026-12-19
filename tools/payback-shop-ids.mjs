@@ -3,6 +3,7 @@
 //
 // Aufrufe:
 //   node tools/payback-shop-ids.mjs            # Literal erzeugen (Standard)
+//   node tools/payback-shop-ids.mjs --write     # Map in alle drei Client-Dateien schreiben
 //   node tools/payback-shop-ids.mjs --check     # drei Client-Dateien vergleichen
 //   node tools/payback-shop-ids.mjs --verify    # eingebettete lp-IDs gegen payback.de prüfen
 //
@@ -173,11 +174,31 @@ async function generate() {
   return { paybackShops, shopNames, result, unresolved };
 }
 
-function render(result) {
+function render(result, indent = { entry: '    ', close: '  ' }) {
   const lines = Object.entries(result)
     .sort((a, b) => a[1].rawName.localeCompare(b[1].rawName, 'de'))
-    .map(([key, shop]) => `    ${JSON.stringify(key)}: ${JSON.stringify(shop.id)}, // ${shop.rawName} → ${shop.name}`);
-  return `const PAYBACK_SHOP_IDS = {\n${lines.join('\n')}\n  };`;
+    .map(([key, shop]) => `${indent.entry}${JSON.stringify(key)}: ${JSON.stringify(shop.id)}, // ${shop.rawName} → ${shop.name}`);
+  return `const PAYBACK_SHOP_IDS = {\n${lines.join('\n')}\n${indent.close}};`;
+}
+
+// Schreibt die Map in alle drei Client-Dateien und behält die jeweilige
+// Einrückung bei. So bleiben Erweiterung, Userscript und Android-Asset gleich.
+function write(result) {
+  for (const file of CLIENT_FILES) {
+    const full = path.join(ROOT, file);
+    const source = fs.readFileSync(full, 'utf8');
+    const start = source.indexOf(MAP_START);
+    if (start < 0) throw new Error(`${file}: ${MAP_START} nicht gefunden`);
+    const end = source.indexOf('};', start);
+    if (end < 0) throw new Error(`${file}: Ende des Map-Blocks nicht gefunden`);
+    const block = source.slice(start, end + 2);
+    const entryIndent = (block.match(/\n([ \t]+)"/) || [null, '    '])[1];
+    const closeIndent = source.slice(source.lastIndexOf('\n', end) + 1, end);
+    const rendered = render(result, { entry: entryIndent, close: closeIndent });
+    const updated = source.slice(0, start) + rendered + source.slice(end + 2);
+    if (updated !== source) fs.writeFileSync(full, updated);
+  }
+  console.log(`PAYBACK-Map in ${CLIENT_FILES.length} Dateien geschrieben: ${Object.keys(result).length} Einträge.`);
 }
 
 function extractEmbeddedBlock(file) {
@@ -282,5 +303,9 @@ if (mode === '--check') {
   const { paybackShops, shopNames, result, unresolved } = await generate();
   console.error(`PAYBACK-Shops: ${paybackShops.length} | Shops mit Payback-Zeile: ${shopNames.length}`);
   console.error(`Direkt verlinkt: ${Object.keys(result).length} | Fallback auf DuckDuckGo: ${unresolved.length}${unresolved.length ? ` (${unresolved.join(', ')})` : ''}`);
-  console.log(render(result));
+  if (mode === '--write') {
+    write(result);
+  } else {
+    console.log(render(result));
+  }
 }

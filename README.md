@@ -1,0 +1,36 @@
+# Cashback Optimizer Monorepo
+
+Eigene Ergänzungen zur Website [cashback-optimizer.de](https://cashback-optimizer.de):
+Chrome-Erweiterung, Userscript und Android-App.
+
+## Ordner
+
+- `chrome/` – Chrome-Erweiterung (Manifest V3). Details in `chrome/README.md`.
+- `userscript/` – Tampermonkey-Skript. Gleicher Stand wie `android/app/src/main/assets/userscript.js`.
+- `android/` – Android-App (WebView-Hülle um das Userscript).
+- `data/` – MCC-Händlertabelle als Quelle für die MCC-Map.
+- `tools/` – Erzeugen und Prüfen der Maps, Ausschlusslogik, Browser-Tests.
+- `releases/` – ZIP-Pakete der Erweiterung (nicht in Git, da `.gitignore`).
+
+## Prüfen
+
+```bash
+npm run verify
+```
+
+Prüft Versionsstände, Userscript/Android-Gleichstand, MCC- und PAYBACK-Maps sowie
+die Ausschlusslogik. Läuft ohne Netzwerk und ohne Browser, auch in GitHub Actions
+(`.github/workflows/verify.yml`).
+
+Maps neu erzeugen (braucht Netzwerk zu cashback-optimizer.de und payback.de):
+
+```bash
+npm run generate:mcc
+npm run generate:payback
+```
+
+## Lizenz und Datenschutz
+
+- Lizenz: siehe [LICENSE](LICENSE). Die Original-Inhalte von cashback-optimizer.de
+  (Tobias Loka) stehen unter keiner veröffentlichten Lizenz.
+- Datenschutz der Erweiterung: siehe [PRIVACY.md](PRIVACY.md).
