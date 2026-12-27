@@ -57,28 +57,28 @@ main { height: 436px; background: #213044; overflow: hidden; }
 .spinner { width: 28px; height: 28px; border: 3px solid #394b63; border-top-color: #d2b66f; border-radius: 50%; animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 #cashbackPanel { height: 100%; display: flex; flex-direction: column; overflow: hidden; background: #213044; }
-.cards-scroll { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 10px 12px 16px; background: #213044; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; font-size: 13px; color: #ffffff; --bgColor: #213044; --tooltipColor: #102033; --voucherColor: #ffffff; --voucherTitleColor: #886e3d; --voucherTitleFontColor: #ffffff; --shopColor: #ffffff; --shopTitleColor: #c1a262; --shopTitleFontColor: #ffffff; --linkColor: #213044; --linkColorVisited: #886e3d; --voucherFontColor: #000000; --shopFontColor: #000000; }
+.cards-scroll { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 10px 12px 16px; background: #213044; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; font-size: 12px; color: #ffffff; --bgColor: #213044; --tooltipColor: #102033; --voucherColor: #ffffff; --voucherTitleColor: #886e3d; --voucherTitleFontColor: #ffffff; --shopColor: #ffffff; --shopTitleColor: #c1a262; --shopTitleFontColor: #ffffff; --linkColor: #213044; --linkColorVisited: #886e3d; --voucherFontColor: #000000; --shopFontColor: #000000; }
 .cards-scroll .shop-area,
 .cards-scroll .voucher-area { display: none; }
 .cards-scroll .shop-area.visible,
-.cards-scroll .voucher-area.visible { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 10px; row-gap: 3px; width: 100%; border-radius: 4px; margin-top: 12px; padding-bottom: 10px; }
+.cards-scroll .voucher-area.visible { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; row-gap: 3px; width: 100%; border-radius: 4px; margin-top: 12px; padding-bottom: 10px; }
 .cards-scroll .shop-area.visible:first-child,
 .cards-scroll .voucher-area.visible:first-child { margin-top: 0; }
 .cards-scroll .shop-area.visible { color: var(--shopFontColor); background-color: var(--shopColor); border: 1px solid var(--shopTitleColor); }
 .cards-scroll .voucher-area.visible { color: var(--voucherFontColor); background-color: var(--voucherColor); border: 1px solid var(--voucherTitleColor); }
 .cards-scroll .shop-area-header,
-.cards-scroll .voucher-area-header { grid-column: 1 / 3; padding: 4px 10px; font-size: 15px; font-weight: 700; width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.cards-scroll .voucher-area-header { grid-column: 1 / 3; padding: 4px 10px; font-size: 14px; font-weight: 700; width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .cards-scroll .shop-area-header { background-color: var(--shopTitleColor); color: var(--shopTitleFontColor); }
 .cards-scroll .voucher-area-header { background-color: var(--voucherTitleColor); color: var(--voucherTitleFontColor); }
 .cards-scroll .card-close-btn { margin-left: auto; width: 20px; height: 20px; border: 0; border-radius: 4px; background: rgba(0, 0, 0, 0.22); color: #ffffff; font-size: 14px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0; padding: 0; }
 .cards-scroll .card-close-btn:hover { background: rgba(0, 0, 0, 0.38); }
-.cards-scroll .type-area { grid-column: 1 / 3; font-weight: 700; padding: 9px 10px 2px; font-size: 13px; }
-.cards-scroll .item-name { grid-column: 1; padding-left: 16px; font-size: 13px; line-height: 1.35; overflow-wrap: anywhere; }
-.cards-scroll .item-value { grid-column: 2; padding-right: 10px; font-size: 13px; line-height: 1.35; overflow-wrap: anywhere; }
-.cards-scroll .item-span { grid-column: 1 / 3; padding: 2px 12px 0 16px; font-size: 12px; line-height: 1.4; color: #333; }
+.cards-scroll .type-area { grid-column: 1 / 3; font-weight: 700; padding: 8px 10px 2px; font-size: 12px; }
+.cards-scroll .item-name { grid-column: 1; padding-left: 12px; font-size: 12px; line-height: 1.35; overflow-wrap: anywhere; }
+.cards-scroll .item-value { grid-column: 2; padding-right: 10px; min-width: 72px; max-width: 140px; font-size: 12px; line-height: 1.35; overflow-wrap: anywhere; }
+.cards-scroll .item-span { grid-column: 1 / 3; padding: 2px 10px 0 12px; font-size: 11.5px; line-height: 1.4; color: #333; }
 .cards-scroll a.optimizer-link { color: inherit !important; text-decoration: none !important; border-bottom: 1px dotted gray !important; }
 .cards-scroll a.optimizer-link.cb-clickable { cursor: pointer; }
-.cards-scroll .discountBanner { background-color: var(--shopTitleColor); font-family: inherit; font-weight: 700; font-size: 11px; color: #000000; display: inline-block; margin-right: 6px; padding: 1px 5px; border-radius: 8px; cursor: pointer; vertical-align: baseline; }
+.cards-scroll .discountBanner { background-color: var(--shopTitleColor); font-family: inherit; font-weight: 700; font-size: 10px; color: #000000; display: inline-block; margin-right: 4px; padding: 1px 4px; border-radius: 8px; cursor: pointer; vertical-align: baseline; }
 .cards-scroll .hover-text { position: relative; display: inline-block; text-align: left; border-bottom: 1px dotted #000000; }
 .cards-scroll .tooltip-text { visibility: hidden; opacity: 0; pointer-events: none; position: absolute; z-index: 20; top: calc(100% + 6px); left: 0; width: max-content; max-width: 220px; white-space: normal; color: #ffffff; font-size: 11.5px; line-height: 1.35; background-color: var(--tooltipColor); border: 1.5px solid var(--voucherTitleColor); border-radius: 4px; padding: 6px 9px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35); transition: opacity .12s ease; }
 .cards-scroll .item-value .tooltip-text { left: auto; right: 0; }
