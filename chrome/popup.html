@@ -40,7 +40,11 @@
       <button id="openMain" type="button">Cashback-Optimizer öffnen</button>
     </div>
     <div id="cashbackPanel" class="hidden">
-      <iframe id="cashbackFrame" title="Cashback-Möglichkeiten" referrerpolicy="no-referrer" src="about:blank"></iframe>
+      <div id="cashbackCards" class="cards-scroll" role="region" aria-label="Cashback-Möglichkeiten"></div>
+      <div id="cashbackFooter" class="cards-footer hidden">
+        <span id="cashbackStatusNote"></span>
+        <button id="openAllResults" class="link-button hidden" type="button">Alle auf cashback-optimizer.de ↗</button>
+      </div>
     </div>
   </main>
 
@@ -65,6 +69,8 @@
     <p id="status"></p>
   </main>
 
+  <script src="card-store.js"></script>
+  <script src="content.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

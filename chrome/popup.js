@@ -30,17 +30,28 @@ const HOST_OVERRIDES = {
 };
 
 // Muss mit background.js übereinstimmen: erzwingt einen Neuladen nach Codeänderungen.
-const SHOP_CACHE_VERSION = '2';
+const SHOP_CACHE_VERSION = '3';
 const SHOP_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
-// Bei einem Fehltreffer wird nur neu geladen, wenn die Liste älter als das hier ist.
+// Bei einem Fehltreffer wird nur im Hintergrund neu geladen, wenn die Liste älter als das hier ist.
 const SHOP_REVALIDATE_MIN_AGE_MS = 30 * 60 * 1000;
-// Muss mit background.js übereinstimmen: kürzere Listen gelten als unvollständig.
-const SHOP_LIST_MIN_RATIO = 0.5;
-const SHOP_LIST_MIN_SAFE_COUNT = 20;
+// Stale-While-Revalidate: ab diesem Alter wird still im Hintergrund aktualisiert.
+const CARD_BACKGROUND_REFRESH_AGE_MS = 60 * 60 * 1000;
+const MAX_DISPLAY_CARDS = 25;
+
+const ALLOWED_CARD_TAGS = new Set([
+  'DIV', 'SPAN', 'A', 'BR', 'B', 'STRONG', 'I', 'EM', 'SMALL', 'SUP', 'SUB', 'UL', 'OL', 'LI', 'P'
+]);
 
 const elements = Object.fromEntries(Object.keys(DEFAULTS).map((id) => [id, document.getElementById(id)]));
 const cashbackView = document.getElementById('cashbackView');
 const settingsView = document.getElementById('settingsView');
+const loadingView = document.getElementById('loading');
+const unsupportedView = document.getElementById('unsupported');
+const cashbackPanel = document.getElementById('cashbackPanel');
+const cashbackCards = document.getElementById('cashbackCards');
+const cashbackFooter = document.getElementById('cashbackFooter');
+const cashbackStatusNote = document.getElementById('cashbackStatusNote');
+const openAllResults = document.getElementById('openAllResults');
 const status = document.getElementById('status');
 const shopSearch = document.getElementById('shopSearch');
 const clearSearch = document.getElementById('clearSearch');
@@ -48,9 +59,14 @@ const searchResults = document.getElementById('searchResults');
 const popularChips = document.getElementById('popularChips');
 
 let currentFilterUrl = `https://${MAIN_DOMAIN}/`;
+let currentDisplayedQuery = null;
+let currentSettings = { ...DEFAULTS };
 let cachedShopNames = [];
+let cachedVoucherNames = [];
 let detectedShop = null;
 let selectedSearchIndex = -1;
+let renderGeneration = 0;
+let activeEnricher = null;
 
 const NORMALIZE_SPECIAL = { 'ä': 'ae', 'ö': 'oe', 'ü': 'ue', 'ß': 'ss' };
 function normalize(value) {
@@ -58,6 +74,11 @@ function normalize(value) {
 }
 function normalizeShop(value) {
   return normalize(String(value || '').replace(/\.(de|com|eu|net|org|at|ch)$/i, ''));
+}
+function unifyTag(value) {
+  return globalThis.CashbackCardStore?.unifyTag
+    ? globalThis.CashbackCardStore.unifyTag(value)
+    : String(value || '').replace(/\s+/g, '').toUpperCase();
 }
 function matchesDomain(host, domain) { return host === domain || host.endsWith(`.${domain}`); }
 // Prüft einen Ausschlusseintrag an der Host-/Pfadgrenze:
@@ -128,77 +149,83 @@ function findShopByHost(host, names) {
   }
   return null;
 }
-async function requestText(url) {
-  const result = await chrome.runtime.sendMessage({ type: 'cashbackOptimizerFetch', url });
-  if (!result?.ok) throw new Error(result?.error || 'Abruf fehlgeschlagen');
-  return result.responseText;
-}
-async function fetchShopNames() {
-  const html = await requestText(`https://${MAIN_DOMAIN}/`);
-  const pattern = /class=["'][^"']*\bshop-area-header\b[^"']*\bfilter-tag\b[^"']*["'][^>]*>([\s\S]*?)<\/[^>]+>/gi;
-  const names = [];
-  for (const match of html.matchAll(pattern)) {
-    const clean = match[1].replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&#39;/g, "'").trim();
-    if (clean) names.push(clean);
-  }
-  const uniqueNames = [...new Set(names)];
-  if (uniqueNames.length === 0) return uniqueNames;
-  let previous = [];
+
+function parseJsonArray(raw) {
   try {
-    const stored = await chrome.storage.local.get(['cb_optimizer_names']);
-    const parsed = JSON.parse(stored.cb_optimizer_names || '[]');
-    if (Array.isArray(parsed)) previous = parsed;
-  } catch {}
-  if (previous.length >= SHOP_LIST_MIN_SAFE_COUNT && uniqueNames.length < previous.length * SHOP_LIST_MIN_RATIO) {
-    // Unvollständige Antwort: alten Stand behalten und in den Einstellungen warnen.
-    await chrome.storage.local.set({
-      cb_optimizer_incomplete: JSON.stringify({ found: uniqueNames.length, expected: previous.length, time: Date.now() })
-    });
-    cachedShopNames = previous;
-    return previous;
+    const parsed = JSON.parse(raw || '[]');
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
   }
-  cachedShopNames = uniqueNames;
-  await chrome.storage.local.set({
-    cb_optimizer_names: JSON.stringify(uniqueNames),
-    cb_optimizer_time: String(Date.now()),
-    cb_optimizer_cache_version: SHOP_CACHE_VERSION,
-    cb_optimizer_incomplete: ''
-  });
-  return uniqueNames;
 }
 
-async function getShopNames({ force = false } = {}) {
-  if (!force && cachedShopNames.length > 0) return cachedShopNames;
-  if (!force) {
-    const cache = await chrome.storage.local.get(['cb_optimizer_names', 'cb_optimizer_time', 'cb_optimizer_cache_version']);
-    const fresh = cache.cb_optimizer_cache_version === SHOP_CACHE_VERSION
-      && cache.cb_optimizer_names
-      && Date.now() - Number(cache.cb_optimizer_time || 0) < SHOP_CACHE_TTL_MS;
-    if (fresh) {
-      try {
-        const names = JSON.parse(cache.cb_optimizer_names);
-        if (Array.isArray(names) && names.length > 0) {
-          cachedShopNames = names;
-          return names;
-        }
-      } catch {}
-    }
-  }
-  return fetchShopNames();
-}
-
-async function shopCacheAgeMs() {
-  const cache = await chrome.storage.local.get(['cb_optimizer_time']);
+async function readLocalCatalog() {
+  const cache = await chrome.storage.local.get([
+    'cb_optimizer_names',
+    'cb_optimizer_vouchers',
+    'cb_optimizer_time',
+    'cb_optimizer_cache_version'
+  ]);
+  const versionOk = cache.cb_optimizer_cache_version === SHOP_CACHE_VERSION;
   const time = Number(cache.cb_optimizer_time || 0);
-  return time ? Date.now() - time : null;
+  const ageMs = time ? Date.now() - time : null;
+  const names = parseJsonArray(cache.cb_optimizer_names);
+  const vouchers = parseJsonArray(cache.cb_optimizer_vouchers);
+  if (names.length > 0) cachedShopNames = names;
+  if (vouchers.length > 0) cachedVoucherNames = vouchers;
+  return {
+    names,
+    vouchers,
+    ageMs,
+    versionOk,
+    fresh: versionOk && names.length > 0 && ageMs !== null && ageMs < SHOP_CACHE_TTL_MS
+  };
+}
+
+async function ensureCatalogReady({ force = false, backgroundOnly = false } = {}) {
+  const result = await chrome.runtime.sendMessage({
+    type: 'cashbackOptimizerEnsureCards',
+    force,
+    backgroundOnly
+  }).catch(() => null);
+  if (result?.ok && !backgroundOnly) {
+    await readLocalCatalog();
+  }
+  return result;
 }
 
 async function refreshShopNames() {
   cachedShopNames = [];
+  cachedVoucherNames = [];
   const result = await chrome.runtime.sendMessage({ type: 'cashbackOptimizerRefreshNames' }).catch(() => null);
   if (!result?.ok) return null;
-  return getShopNames();
+  const catalog = await readLocalCatalog();
+  return catalog.names;
 }
+
+function rebuildEnricher() {
+  if (!globalThis.__cashbackOptimizerEnricher?.createEnricher) {
+    activeEnricher = null;
+    return;
+  }
+  activeEnricher = globalThis.__cashbackOptimizerEnricher.createEnricher({
+    cbPrefix: currentSettings.cbPrefix,
+    onInternalFilter: (filterTerm) => {
+      showLinkedTarget(filterTerm, { fallbackToSearch: true });
+    },
+    onScrollTarget: (targetName) => {
+      showLinkedTarget(targetName, { fallbackToSearch: true });
+    }
+  });
+}
+
+function setLoadingText(text) {
+  loadingView.textContent = '';
+  const spinner = document.createElement('span');
+  spinner.className = 'spinner';
+  loadingView.append(spinner, document.createTextNode(text));
+}
+
 function showSettings(show) {
   transitionViews(show ? cashbackView : settingsView, show ? settingsView : cashbackView);
   if (show) renderShopCacheInfo();
@@ -218,11 +245,7 @@ async function renderShopCacheInfo() {
   const info = document.getElementById('shopCacheInfo');
   if (!info) return;
   const cache = await chrome.storage.local.get(['cb_optimizer_names', 'cb_optimizer_time', 'cb_optimizer_cache_version', 'cb_optimizer_incomplete']);
-  let count = 0;
-  try {
-    const parsed = JSON.parse(cache.cb_optimizer_names || '[]');
-    if (Array.isArray(parsed)) count = parsed.length;
-  } catch {}
+  const count = parseJsonArray(cache.cb_optimizer_names).length;
   if (cache.cb_optimizer_cache_version !== SHOP_CACHE_VERSION) {
     info.textContent = 'Format veraltet – bitte neu laden';
     return;
@@ -237,17 +260,76 @@ async function renderShopCacheInfo() {
   } catch {}
   info.textContent = `${count} Shops · ${formatCacheAge(age)}${warning}`;
 }
-function transitionViews(from, to) {
-  if (from.classList.contains('hidden') || !to.classList.contains('hidden')) return;
+
+const transitionTimers = new Map();
+
+function clearGroupTimers(groupKey, views) {
+  const timers = transitionTimers.get(groupKey);
+  if (timers) {
+    clearTimeout(timers.leave);
+    clearTimeout(timers.enter);
+    transitionTimers.delete(groupKey);
+  }
+  for (const view of views) {
+    view.classList.remove('view-leave', 'view-enter');
+  }
+}
+
+function transitionViews(from, to, { immediate = false, groupKey = 'root', groupViews = [from, to] } = {}) {
+  clearGroupTimers(groupKey, groupViews);
+
+  if (immediate || from === to) {
+    for (const view of groupViews) {
+      if (view !== to) view.classList.add('hidden');
+    }
+    to.classList.remove('hidden');
+    return;
+  }
+
+  if (from.classList.contains('hidden')) {
+    for (const view of groupViews) {
+      if (view !== to) view.classList.add('hidden');
+    }
+    to.classList.remove('hidden');
+    return;
+  }
+
   from.classList.add('view-leave');
-  setTimeout(() => {
-    from.classList.add('hidden');
-    from.classList.remove('view-leave');
+  const timers = { leave: null, enter: null };
+  timers.leave = setTimeout(() => {
+    for (const view of groupViews) {
+      view.classList.remove('view-leave', 'view-enter');
+      if (view !== to) view.classList.add('hidden');
+    }
     to.classList.remove('hidden');
     to.classList.add('view-enter');
-    setTimeout(() => to.classList.remove('view-enter'), 220);
+    timers.enter = setTimeout(() => {
+      to.classList.remove('view-enter');
+      transitionTimers.delete(groupKey);
+    }, 220);
   }, 110);
+  transitionTimers.set(groupKey, timers);
 }
+
+const MAIN_SUB_VIEWS = [loadingView, unsupportedView, cashbackPanel];
+
+function showMainSubView(target, { immediate = false } = {}) {
+  const currentVisible = MAIN_SUB_VIEWS.find((view) => view !== target && !view.classList.contains('hidden'));
+  if (currentVisible) {
+    transitionViews(currentVisible, target, {
+      immediate,
+      groupKey: 'main',
+      groupViews: MAIN_SUB_VIEWS
+    });
+    return;
+  }
+  clearGroupTimers('main', MAIN_SUB_VIEWS);
+  for (const view of MAIN_SUB_VIEWS) {
+    if (view !== target) view.classList.add('hidden');
+  }
+  target.classList.remove('hidden');
+}
+
 function renderSettings(settings) {
   for (const [key, value] of Object.entries(settings)) {
     const element = elements[key];
@@ -276,9 +358,301 @@ function readSettings() {
 }
 async function openCurrentUrl() { await chrome.tabs.create({ url: currentFilterUrl }); }
 
-function displayShop(shopName) {
+function extractScrollTarget(onclickValue) {
+  const match = String(onclickValue || '').match(/displayAndScroll\(\s*(['"])((?:\\.|(?!\1)[\s\S])*)\1\s*\)/);
+  if (!match) return null;
+  return match[2].replace(/\\(['"\\])/g, '$1').trim() || null;
+}
+
+function sanitizeNode(sourceNode, targetDoc) {
+  if (sourceNode.nodeType === Node.TEXT_NODE) {
+    return targetDoc.createTextNode(sourceNode.nodeValue || '');
+  }
+  if (sourceNode.nodeType !== Node.ELEMENT_NODE) return null;
+
+  const tagName = sourceNode.tagName.toUpperCase();
+  if (!ALLOWED_CARD_TAGS.has(tagName)) {
+    // Keine aktiven/gefährlichen Elemente übernehmen.
+    return null;
+  }
+
+  const el = targetDoc.createElement(tagName.toLowerCase());
+  const className = sourceNode.getAttribute('class');
+  if (className) el.className = className;
+
+  const title = sourceNode.getAttribute('title');
+  if (title) el.setAttribute('title', title);
+
+  if (tagName === 'A') {
+    const rawHref = sourceNode.getAttribute('href');
+    if (rawHref) {
+      try {
+        const parsed = new URL(rawHref, `https://${MAIN_DOMAIN}/`);
+        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+          el.href = parsed.href;
+          el.target = '_blank';
+          el.rel = 'noreferrer noopener';
+          el.referrerPolicy = 'no-referrer';
+        }
+      } catch {}
+    }
+  }
+
+  if (el.classList.contains('discountBanner')) {
+    const scrollTarget = extractScrollTarget(sourceNode.getAttribute('onclick'));
+    if (scrollTarget) {
+      el.dataset.scrollTarget = scrollTarget;
+    }
+  }
+
+  for (const child of sourceNode.childNodes) {
+    const cleanChild = sanitizeNode(child, targetDoc);
+    if (cleanChild) el.appendChild(cleanChild);
+  }
+  return el;
+}
+
+function sanitizeCardHtml(rawHtml, cardMeta) {
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(rawHtml, 'text/html');
+  const root = doc.body.querySelector('.shop-area, .voucher-area');
+  if (!root) return null;
+  const cleanRoot = sanitizeNode(root, document);
+  if (!cleanRoot) return null;
+  cleanRoot.classList.add('visible');
+  if (cardMeta?.key) cleanRoot.dataset.cardKey = cardMeta.key;
+  return cleanRoot;
+}
+
+function applyFolding(section) {
+  const foldThreshold = 22;
+  const visibleCount = 20;
+  const children = Array.from(section.children);
+  let currentType = null;
+  let currentGroup = [];
+
+  const foldGroup = (items) => {
+    if (items.length <= foldThreshold) return;
+    const numberMore = Math.ceil((items.length - visibleCount) / 2);
+    const moreText = `${numberMore} mehr anzeigen ▼`;
+    const lessText = 'Weniger anzeigen ▲';
+
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'toggle-button';
+
+    const leftLine = document.createElement('div');
+    leftLine.className = 'line';
+    const label = document.createElement('span');
+    label.textContent = moreText;
+    const rightLine = document.createElement('div');
+    rightLine.className = 'line';
+    toggle.append(leftLine, label, rightLine);
+
+    let expanded = false;
+    items.forEach((el, i) => {
+      if (i >= visibleCount) el.classList.add('folded');
+    });
+
+    toggle.addEventListener('click', () => {
+      expanded = !expanded;
+      items.forEach((el, i) => {
+        if (i >= visibleCount) el.classList.toggle('folded', !expanded);
+      });
+      label.textContent = expanded ? lessText : moreText;
+    });
+
+    items[items.length - 1].insertAdjacentElement('afterend', toggle);
+  };
+
+  for (const el of children) {
+    if (el.classList.contains('type-area')) {
+      if (currentType && currentGroup.length > 0) foldGroup(currentGroup);
+      currentType = el;
+      currentGroup = [];
+    } else if (el.classList.contains('item-name') || el.classList.contains('item-value')) {
+      currentGroup.push(el);
+    }
+  }
+  if (currentType && currentGroup.length > 0) foldGroup(currentGroup);
+}
+
+function wireCardInteractions(cardEl) {
+  if (currentSettings.enableLinkEnricher && activeEnricher) {
+    activeEnricher.enrichContainer(cardEl);
+  }
+  cardEl.querySelectorAll('.discountBanner[data-scroll-target]').forEach((banner) => {
+    if (banner.closest('a.optimizer-link')) return;
+    banner.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const target = banner.dataset.scrollTarget;
+      if (target) showLinkedTarget(target, { fallbackToSearch: true });
+    });
+  });
+}
+
+function findMatchingCardKeys(query) {
+  const trimmed = String(query || '').trim();
+  if (!trimmed) return { keys: [], totalMatches: 0 };
+
+  const unifiedQuery = unifyTag(trimmed);
+  const normQuery = normalize(trimmed);
+  const tokens = trimmed.toUpperCase().split(/\s+/).filter(Boolean);
+
+  const scoreName = (name) => {
+    const tag = unifyTag(name);
+    const norm = normalize(name);
+    if (tag === unifiedQuery || (normQuery && norm === normQuery)) return 0;
+    if (tag.startsWith(unifiedQuery) || (normQuery && norm.startsWith(normQuery))) return 1;
+    if (tokens.every((token) => tag.includes(token))) return 2;
+    if (normQuery && norm.includes(normQuery)) return 3;
+    return -1;
+  };
+
+  const shopMatches = [];
+  for (const name of cachedShopNames) {
+    const score = scoreName(name);
+    if (score >= 0) shopMatches.push({ key: `shop:${unifyTag(name)}`, kind: 'shop', name, score });
+  }
+
+  const voucherMatches = [];
+  for (const name of cachedVoucherNames) {
+    const score = scoreName(name);
+    if (score >= 0) voucherMatches.push({ key: `voucher:${unifyTag(name)}`, kind: 'voucher', name, score });
+  }
+
+  const exactVoucher = voucherMatches.some((item) => item.score === 0);
+  const exactShop = shopMatches.some((item) => item.score === 0);
+  const combined = exactVoucher && !exactShop
+    ? [...voucherMatches, ...shopMatches]
+    : [...shopMatches, ...voucherMatches];
+
+  combined.sort((a, b) => {
+    if (a.score !== b.score) return a.score - b.score;
+    if (a.kind !== b.kind) {
+      if (exactVoucher && !exactShop) return a.kind === 'voucher' ? -1 : 1;
+      return a.kind === 'shop' ? -1 : 1;
+    }
+    return a.name.localeCompare(b.name, 'de');
+  });
+
+  const seen = new Set();
+  const keys = [];
+  for (const item of combined) {
+    if (seen.has(item.key)) continue;
+    seen.add(item.key);
+    keys.push(item.key);
+  }
+  return { keys: keys.slice(0, MAX_DISPLAY_CARDS), totalMatches: keys.length };
+}
+
+function renderEmptyCardState(title, detail, { showRetry = false } = {}) {
+  cashbackCards.textContent = '';
+  const box = document.createElement('div');
+  box.className = 'cards-empty';
+
+  const heading = document.createElement('strong');
+  heading.textContent = title;
+  const text = document.createElement('span');
+  text.textContent = detail;
+
+  const actions = document.createElement('div');
+  actions.className = 'cards-empty-actions';
+
+  if (showRetry) {
+    const retryBtn = document.createElement('button');
+    retryBtn.type = 'button';
+    retryBtn.textContent = 'Erneut versuchen';
+    retryBtn.addEventListener('click', () => {
+      if (currentDisplayedQuery) displayShop(currentDisplayedQuery, { forceRefresh: true });
+    });
+    actions.appendChild(retryBtn);
+  }
+
+  const openBtn = document.createElement('button');
+  openBtn.type = 'button';
+  openBtn.textContent = 'Im Tab öffnen ↗';
+  openBtn.addEventListener('click', openCurrentUrl);
+  actions.appendChild(openBtn);
+
+  box.append(heading, text, actions);
+  cashbackCards.appendChild(box);
+  cashbackFooter.classList.add('hidden');
+}
+
+function renderCardsIntoPanel(cards, totalMatches) {
+  cashbackCards.textContent = '';
+  for (const card of cards) {
+    const el = sanitizeCardHtml(card.html, card);
+    if (!el) continue;
+    applyFolding(el);
+    cashbackCards.appendChild(el);
+    wireCardInteractions(el);
+  }
+  cashbackCards.scrollTop = 0;
+
+  if (totalMatches > cards.length) {
+    cashbackStatusNote.textContent = `${cards.length} von ${totalMatches} Treffern`;
+    openAllResults.classList.remove('hidden');
+    cashbackFooter.classList.remove('hidden');
+  } else {
+    cashbackFooter.classList.add('hidden');
+    openAllResults.classList.add('hidden');
+  }
+}
+
+async function showLinkedTarget(targetName, { fallbackToSearch = false } = {}) {
+  const tag = unifyTag(targetName);
+  if (!tag) return;
+
+  const existing = cashbackCards.querySelector(`[data-card-key="voucher:${CSS.escape(tag)}"], [data-card-key="shop:${CSS.escape(tag)}"]`);
+  if (existing) {
+    existing.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    existing.classList.remove('card-highlight');
+    void existing.offsetWidth;
+    existing.classList.add('card-highlight');
+    return;
+  }
+
+  const found = await globalThis.CashbackCardStore?.getCardsByKeys([`voucher:${tag}`, `shop:${tag}`]).catch(() => []);
+  if (found && found.length > 0) {
+    const card = found[0];
+    const el = sanitizeCardHtml(card.html, card);
+    if (el) {
+      applyFolding(el);
+      cashbackCards.appendChild(el);
+      wireCardInteractions(el);
+      const header = el.querySelector('.voucher-area-header, .shop-area-header');
+      if (header) {
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'card-close-btn';
+        closeBtn.title = 'Eingeblendete Karte schließen';
+        closeBtn.setAttribute('aria-label', 'Karte schließen');
+        closeBtn.textContent = '×';
+        closeBtn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          el.remove();
+        });
+        header.appendChild(closeBtn);
+      }
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      el.classList.add('card-highlight');
+      return;
+    }
+  }
+
+  if (fallbackToSearch) {
+    displayShop(targetName);
+  }
+}
+
+async function displayShop(shopName, { immediate = false, forceRefresh = false } = {}) {
+  const generation = ++renderGeneration;
+  currentDisplayedQuery = shopName;
   currentFilterUrl = `https://${MAIN_DOMAIN}/?filter=${encodeURIComponent(shopName)}`;
-  document.getElementById('cashbackFrame').src = currentFilterUrl;
   document.getElementById('openTab').classList.remove('hidden');
   shopSearch.value = shopName;
   if (document.activeElement === shopSearch) {
@@ -287,64 +661,146 @@ function displayShop(shopName) {
   clearSearch.classList.remove('hidden');
   hideSearchResults();
 
-  const loading = document.getElementById('loading');
-  const unsupported = document.getElementById('unsupported');
-  const panel = document.getElementById('cashbackPanel');
-  if (!loading.classList.contains('hidden')) transitionViews(loading, panel);
-  else if (!unsupported.classList.contains('hidden')) transitionViews(unsupported, panel);
+  let { keys, totalMatches } = findMatchingCardKeys(shopName);
+  let cards = !forceRefresh && keys.length > 0
+    ? await globalThis.CashbackCardStore?.getCardsByKeys(keys).catch(() => [])
+    : [];
+
+  if (generation !== renderGeneration) return;
+
+  if (!cards || cards.length === 0) {
+    // Kaltstart, Upgrade oder Cache noch leer → einmalig über Background nachladen.
+    setLoadingText('Cashback-Daten werden geladen …');
+    showMainSubView(loadingView, { immediate });
+
+    const ensured = await ensureCatalogReady({ force: forceRefresh });
+    if (generation !== renderGeneration) return;
+
+    if (ensured?.ok) {
+      ({ keys, totalMatches } = findMatchingCardKeys(shopName));
+      if (keys.length === 0) {
+        const directTag = unifyTag(shopName);
+        keys = [`shop:${directTag}`, `voucher:${directTag}`];
+        totalMatches = 1;
+      }
+      cards = await globalThis.CashbackCardStore?.getCardsByKeys(keys).catch(() => []);
+      if (generation !== renderGeneration) return;
+    }
+  }
+
+  if (!cards || cards.length === 0) {
+    showMainSubView(cashbackPanel, { immediate });
+    renderEmptyCardState(
+      `Kein Eintrag für „${shopName}“ gefunden.`,
+      'Die Shop-Liste konnte nicht geladen werden oder enthält keinen passenden Eintrag.',
+      { showRetry: true }
+    );
+    return;
+  }
+
+  showMainSubView(cashbackPanel, { immediate });
+  renderCardsIntoPanel(cards, totalMatches);
+
+  // Stale-While-Revalidate: bei älterem Cache still im Hintergrund aktualisieren.
+  const meta = await globalThis.CashbackCardStore?.getMeta().catch(() => null);
+  const metaAge = meta?.updatedAt ? Date.now() - Number(meta.updatedAt) : null;
+  if (metaAge === null || metaAge >= CARD_BACKGROUND_REFRESH_AGE_MS) {
+    ensureCatalogReady({ backgroundOnly: true }).catch(() => {});
+  }
 }
 
-function escapeRegex(string) {
-  return string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+let normalizedSearchItems = [];
+let normalizedSearchSource = { shops: null, vouchers: null };
+function getSearchIndex() {
+  if (
+    normalizedSearchSource.shops !== cachedShopNames
+    || normalizedSearchSource.vouchers !== cachedVoucherNames
+  ) {
+    normalizedSearchSource = { shops: cachedShopNames, vouchers: cachedVoucherNames };
+    normalizedSearchItems = [
+      ...cachedShopNames.map((name) => ({ name, kind: 'shop', norm: normalize(name) })),
+      ...cachedVoucherNames.map((name) => ({ name, kind: 'voucher', norm: normalize(name) }))
+    ];
+  }
+  return normalizedSearchItems;
 }
 
-let normalizedShopNames = [];
-let normalizedShopNamesSource = null;
 function filterShops(query) {
   const qNorm = normalize(query);
   if (!qNorm) return [];
-  if (normalizedShopNamesSource !== cachedShopNames || normalizedShopNames.length !== cachedShopNames.length) {
-    normalizedShopNamesSource = cachedShopNames;
-    normalizedShopNames = cachedShopNames.map(normalize);
-  }
+  const items = getSearchIndex();
   const starts = [];
   const contains = [];
-  for (let i = 0; i < cachedShopNames.length; i++) {
-    const name = cachedShopNames[i];
-    const nNorm = normalizedShopNames[i];
-    if (nNorm.startsWith(qNorm)) starts.push(name);
-    else if (nNorm.includes(qNorm)) contains.push(name);
-    if (starts.length + contains.length >= 10) break;
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    if (item.norm.startsWith(qNorm)) {
+      starts.push(item);
+      if (starts.length >= 10) break;
+    } else if (contains.length < 10 && item.norm.includes(qNorm)) {
+      contains.push(item);
+    }
   }
   return [...starts, ...contains].slice(0, 10);
 }
 
-function highlightMatch(text, query) {
+function appendHighlightedText(container, text, query) {
   const cleanQ = query.trim();
-  if (!cleanQ) return text;
-  const regex = new RegExp(`(${escapeRegex(cleanQ)})`, 'gi');
-  return text.replace(regex, '<mark class="search-highlight">$1</mark>');
+  if (!cleanQ) {
+    container.textContent = text;
+    return;
+  }
+  const lowerText = text.toLowerCase();
+  const lowerQuery = cleanQ.toLowerCase();
+  let cursor = 0;
+  let idx = lowerText.indexOf(lowerQuery, cursor);
+  while (idx !== -1) {
+    if (idx > cursor) container.appendChild(document.createTextNode(text.slice(cursor, idx)));
+    const mark = document.createElement('mark');
+    mark.className = 'search-highlight';
+    mark.textContent = text.slice(idx, idx + cleanQ.length);
+    container.appendChild(mark);
+    cursor = idx + cleanQ.length;
+    idx = lowerText.indexOf(lowerQuery, cursor);
+  }
+  if (cursor < text.length) container.appendChild(document.createTextNode(text.slice(cursor)));
 }
 
 function renderSearchResults(matches, query) {
   selectedSearchIndex = -1;
+  searchResults.textContent = '';
   if (!matches.length) {
-    searchResults.innerHTML = '<div class="search-empty-hint">Kein passender Shop gefunden</div>';
+    const empty = document.createElement('div');
+    empty.className = 'search-empty-hint';
+    empty.textContent = 'Kein passender Shop gefunden';
+    searchResults.appendChild(empty);
     searchResults.classList.remove('hidden');
     return;
   }
-  searchResults.innerHTML = matches.map((shop, i) => `
-    <div class="search-result-item" role="option" data-shop="${shop}" data-index="${i}">
-      <span class="search-result-name">${highlightMatch(shop, query)}</span>
-      <span class="search-result-badge">Cashback →</span>
-    </div>
-  `).join('');
+
+  matches.forEach((item, index) => {
+    const row = document.createElement('div');
+    row.className = 'search-result-item';
+    row.setAttribute('role', 'option');
+    row.dataset.shop = item.name;
+    row.dataset.index = String(index);
+
+    const nameSpan = document.createElement('span');
+    nameSpan.className = 'search-result-name';
+    appendHighlightedText(nameSpan, item.name, query);
+
+    const badgeSpan = document.createElement('span');
+    badgeSpan.className = 'search-result-badge';
+    badgeSpan.textContent = item.kind === 'voucher' ? 'Gutschein →' : 'Cashback →';
+
+    row.append(nameSpan, badgeSpan);
+    searchResults.appendChild(row);
+  });
   searchResults.classList.remove('hidden');
 }
 
 function hideSearchResults() {
   searchResults.classList.add('hidden');
-  searchResults.innerHTML = '';
+  searchResults.textContent = '';
   selectedSearchIndex = -1;
 }
 
@@ -385,11 +841,10 @@ clearSearch.addEventListener('click', () => {
   if (detectedShop) {
     displayShop(detectedShop);
   } else {
-    const panel = document.getElementById('cashbackPanel');
-    const unsupported = document.getElementById('unsupported');
     document.getElementById('openTab').classList.add('hidden');
+    currentDisplayedQuery = null;
     currentFilterUrl = `https://${MAIN_DOMAIN}/`;
-    if (!panel.classList.contains('hidden')) transitionViews(panel, unsupported);
+    if (!cashbackPanel.classList.contains('hidden')) showMainSubView(unsupportedView);
     shopSearch.focus();
   }
 });
@@ -465,46 +920,78 @@ chrome.tabs.query({ active: true, currentWindow: true }).then(([tab]) => {
 }).catch(() => {});
 
 async function loadCashback() {
-  const settings = await chrome.storage.sync.get({ ...DEFAULTS, extraExcludedDomains: [] });
+  const [settings, tabs, catalog] = await Promise.all([
+    chrome.storage.sync.get({ ...DEFAULTS, extraExcludedDomains: [] }),
+    chrome.tabs.query({ active: true, currentWindow: true }),
+    readLocalCatalog()
+  ]);
+
   settings.excludedDomains = [...new Set([
     ...(Array.isArray(settings.excludedDomains) ? settings.excludedDomains : DEFAULT_EXCLUDED_DOMAINS),
     ...(Array.isArray(settings.extraExcludedDomains) ? settings.extraExcludedDomains : [])
   ])];
+  currentSettings = settings;
+  rebuildEnricher();
   renderSettings(settings);
+
   if (!settings.enabled) {
     document.querySelector('#unsupported strong').textContent = 'Die Erweiterung ist deaktiviert.';
-    transitionViews(document.getElementById('loading'), document.getElementById('unsupported'));
+    showMainSubView(unsupportedView, { immediate: true });
     focusSearchInput();
     return;
   }
+
+  const [tab] = tabs;
   try {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    const allShopNames = await getShopNames();
+    if (!tab?.url) {
+      showMainSubView(unsupportedView, { immediate: true });
+      focusSearchInput();
+      if (!catalog.fresh) ensureCatalogReady({ backgroundOnly: catalog.names.length > 0 }).catch(() => {});
+      return;
+    }
+
+    const parsedTabUrl = new URL(tab.url);
+    if (!['http:', 'https:'].includes(parsedTabUrl.protocol)) {
+      showMainSubView(unsupportedView, { immediate: true });
+      focusSearchInput();
+      if (!catalog.fresh) ensureCatalogReady({ backgroundOnly: catalog.names.length > 0 }).catch(() => {});
+      return;
+    }
+
     if (isExcludedUrl(tab.url, settings.excludedDomains)) {
       document.querySelector('#unsupported strong').textContent = 'Diese Seite ist ausgeschlossen.';
-      transitionViews(document.getElementById('loading'), document.getElementById('unsupported'));
+      showMainSubView(unsupportedView, { immediate: true });
       focusSearchInput();
+      if (!catalog.fresh) ensureCatalogReady({ backgroundOnly: catalog.names.length > 0 }).catch(() => {});
       return;
     }
-    const host = new URL(tab.url).hostname.toLowerCase();
-    let shop = findShopByHost(host, allShopNames);
-    if (!shop) {
-      // Einmal frisch nachladen: fängt neue Shops und unvollständig gespeicherte Listen ab.
-      const age = await shopCacheAgeMs();
-      if (age === null || age > SHOP_REVALIDATE_MIN_AGE_MS) {
-        const refreshed = await getShopNames({ force: true }).catch(() => []);
-        if (refreshed.length !== allShopNames.length) shop = findShopByHost(host, refreshed);
+
+    const host = parsedTabUrl.hostname.toLowerCase();
+    // 1. HOST_OVERRIDES und lokalen Cache sofort prüfen (0 ms Netzwerk).
+    let shop = findShopByHost(host, catalog.names);
+    if (shop) {
+      detectedShop = shop;
+      await displayShop(shop, { immediate: true });
+      return;
+    }
+
+    // 2. Kein Treffer im Cache: Suchfeld sofort anzeigen, nicht auf 1,6-MB-Download blockieren.
+    showMainSubView(unsupportedView, { immediate: true });
+    focusSearchInput();
+
+    // 3. Falls Liste fehlt oder älter als 30 Min.: still im Hintergrund nachladen und ggf. nachreichen.
+    if (!catalog.fresh || catalog.ageMs === null || catalog.ageMs > SHOP_REVALIDATE_MIN_AGE_MS) {
+      const refreshed = await ensureCatalogReady({ force: catalog.ageMs === null || catalog.ageMs > SHOP_REVALIDATE_MIN_AGE_MS });
+      if (refreshed?.ok && !shopSearch.value.trim() && settingsView.classList.contains('hidden')) {
+        const lateShop = findShopByHost(host, cachedShopNames);
+        if (lateShop) {
+          detectedShop = lateShop;
+          await displayShop(lateShop);
+        }
       }
     }
-    if (!shop) {
-      transitionViews(document.getElementById('loading'), document.getElementById('unsupported'));
-      focusSearchInput();
-      return;
-    }
-    detectedShop = shop;
-    displayShop(shop);
   } catch {
-    transitionViews(document.getElementById('loading'), document.getElementById('unsupported'));
+    showMainSubView(unsupportedView, { immediate: true });
     focusSearchInput();
   }
 }
@@ -554,9 +1041,16 @@ document.getElementById('refreshShops').addEventListener('click', async (e) => {
 });
 document.getElementById('openMain').addEventListener('click', openCurrentUrl);
 document.getElementById('openTab').addEventListener('click', openCurrentUrl);
+openAllResults.addEventListener('click', openCurrentUrl);
 document.getElementById('save').addEventListener('click', async () => {
-  await chrome.storage.sync.set(readSettings());
+  const updated = readSettings();
+  await chrome.storage.sync.set(updated);
   await chrome.storage.sync.remove('extraExcludedDomains');
+  currentSettings = updated;
+  rebuildEnricher();
+  if (currentDisplayedQuery) {
+    displayShop(currentDisplayedQuery, { immediate: true });
+  }
   status.textContent = 'Gespeichert – offene Seiten neu laden.';
 });
 document.getElementById('reset').addEventListener('click', () => {
@@ -566,4 +1060,3 @@ document.getElementById('reset').addEventListener('click', () => {
 elements.popupPrefetch.addEventListener('change', updateSettingsState);
 elements.prefetchMode.addEventListener('change', updateSettingsState);
 loadCashback();
-

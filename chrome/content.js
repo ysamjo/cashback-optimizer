@@ -33,25 +33,17 @@
     );
   }
 
-  // In fremden Iframes (Werbung, Embeds) sofort abbrechen, bevor Storage gelesen wird.
-  if (!isCashbackOptimizerContext() && window.top !== window.self) return;
-
-  const SETTINGS = await chrome.storage.sync.get(DEFAULT_SETTINGS);
-  if (!SETTINGS.enabled) return;
-
+  let SETTINGS = DEFAULT_SETTINGS;
   let LOCAL_STORAGE_CACHE = null;
-  const ENABLE_LINK_ENRICHER = SETTINGS.enableLinkEnricher;
-  const CB_PREFIX = String(SETTINGS.cbPrefix || '').trim();
+  let ENABLE_LINK_ENRICHER = true;
+  let CB_PREFIX = String(DEFAULT_SETTINGS.cbPrefix || '').trim();
 
-  const POPUP_PREFETCH = SETTINGS.popupPrefetch;
+  let POPUP_PREFETCH = DEFAULT_SETTINGS.popupPrefetch;
   const POPUP_PREFETCH_DELAY_MS = 500;
   const POPUP_PREFETCH_IDLE_TIMEOUT_MS = 1200;
-  const DESKTOP_IFRAME_PREFETCH = SETTINGS.desktopIframePrefetch;
+  let DESKTOP_IFRAME_PREFETCH = DEFAULT_SETTINGS.desktopIframePrefetch;
 
-  const EXCLUDED_DOMAINS = [...new Set([
-    ...(Array.isArray(SETTINGS.excludedDomains) ? SETTINGS.excludedDomains : DEFAULT_EXCLUDED_DOMAINS),
-    ...(Array.isArray(SETTINGS.extraExcludedDomains) ? SETTINGS.extraExcludedDomains : [])
-  ].map((entry) => String(entry).trim().toLowerCase()).filter(Boolean))];
+  let EXCLUDED_DOMAINS = [...DEFAULT_EXCLUDED_DOMAINS];
 
   const ICON_URL = `https://${MAIN_DOMAIN}/favicons/favicon.svg`;
   const CSP_SITES = ['rossmann.de', 'lidl.de', 'eon.de'];
@@ -131,7 +123,7 @@
       LOCAL_STORAGE_CACHE = await chrome.storage.local.get([
         `${STORAGE_PREFIX}names`,
         `${STORAGE_PREFIX}time`,
-        `${STORAGE_PREFIX}namesVersion`
+        `${STORAGE_PREFIX}cache_version`
       ]);
     }
     return LOCAL_STORAGE_CACHE;
@@ -206,29 +198,32 @@
     for (const u of urls) requestText(u, 'force-cache').catch(() => {});
   }
 
-  const directLinks = {
-    "Benefit Buddy": "https://www.benefitbuddy.de/",
-    "Hanseatic Vorteilswelt": "https://meine.hanseaticbank.de/?redirect=voucherPortal",
-    "Vip District / MIVO": "https://mitarbeitervorteile.de/",
-    "O2 Priority": "https://www.o2online.de/priority/vorteile/priority-vorteilswelt",
-    "Cadooz (MyDealz)": "https://www.mydealz.de/deals/mydealz-cadooz-vorteilswelt-jetzt-fur-alle-zb-bestchoice-classic-50eur-5eur-i-adidas-12-cyberport-4-eterna-15-lieferando-5-etc-2353520",
-    "Cadooz (Sparwelt)": "https://www.sparwelt.de/themenwelten/sparwelt-vorteilswelt",
-    "Cadooz (AmEx)": "https://m.amex/amexofferslp2024",
-    "Sovendus": `https://${MAIN_DOMAIN}/sovendus/`,
-    "Allianz Vorteilswelt": "https://vorteile.allianz.de/einkaufsvorteile",
-    "AmEx Offers": "https://m.amex/amexofferslp2024",
-    "benefitforme": CB_PREFIX ? `https://${CB_PREFIX}.meinebenefits.de/` : "https://meinebenefits.de/",
-    "Miles & More": "https://www.miles-and-more.com/de/de/earn/shopping/shopping-platform.html?l=de",
-    "Payback Gutscheine": "https://www.payback.de/coupons?partnerId=lp741",
-    "Payback Prämienshop": "https://www.payback.de/praemien/kategorie/gutscheine",
-    "Geschenkkartenwelt.de": "https://www.geschenkkartenwelt.de/",
-    "Netto Kartenwelt": "https://www.netto-online.de/geschenk-gutscheinkarten/",
-    "Marktkauf Kartenwelt": "https://www.marktkauf.de/geschenk-gutscheinkarten/kat-M0740",
-    "MeinMagenta": "https://www.telekom.de/magenta-moments",
-    "Samsung Members": "https://www.samsung.com/de/apps/samsung-members/",
-    "EveryWish": "https://app.everywish.de/#:~:text=Suchen-,Top%20Auswahl,-%E2%80%B9",
-    "Fashioncheque": "https://www.fashioncheque.com/de-de/shopfinder"
-  };
+  function createDirectLinks(cbPrefix) {
+    const cleanPrefix = String(cbPrefix || '').trim();
+    return {
+      "Benefit Buddy": "https://www.benefitbuddy.de/",
+      "Hanseatic Vorteilswelt": "https://meine.hanseaticbank.de/?redirect=voucherPortal",
+      "Vip District / MIVO": "https://mitarbeitervorteile.de/",
+      "O2 Priority": "https://www.o2online.de/priority/vorteile/priority-vorteilswelt",
+      "Cadooz (MyDealz)": "https://www.mydealz.de/deals/mydealz-cadooz-vorteilswelt-jetzt-fur-alle-zb-bestchoice-classic-50eur-5eur-i-adidas-12-cyberport-4-eterna-15-lieferando-5-etc-2353520",
+      "Cadooz (Sparwelt)": "https://www.sparwelt.de/themenwelten/sparwelt-vorteilswelt",
+      "Cadooz (AmEx)": "https://m.amex/amexofferslp2024",
+      "Sovendus": `https://${MAIN_DOMAIN}/sovendus/`,
+      "Allianz Vorteilswelt": "https://vorteile.allianz.de/einkaufsvorteile",
+      "AmEx Offers": "https://m.amex/amexofferslp2024",
+      "benefitforme": cleanPrefix ? `https://${cleanPrefix}.meinebenefits.de/` : "https://meinebenefits.de/",
+      "Miles & More": "https://www.miles-and-more.com/de/de/earn/shopping/shopping-platform.html?l=de",
+      "Payback Gutscheine": "https://www.payback.de/coupons?partnerId=lp741",
+      "Payback Prämienshop": "https://www.payback.de/praemien/kategorie/gutscheine",
+      "Geschenkkartenwelt.de": "https://www.geschenkkartenwelt.de/",
+      "Netto Kartenwelt": "https://www.netto-online.de/geschenk-gutscheinkarten/",
+      "Marktkauf Kartenwelt": "https://www.marktkauf.de/geschenk-gutscheinkarten/kat-M0740",
+      "MeinMagenta": "https://www.telekom.de/magenta-moments",
+      "Samsung Members": "https://www.samsung.com/de/apps/samsung-members/",
+      "EveryWish": "https://app.everywish.de/#:~:text=Suchen-,Top%20Auswahl,-%E2%80%B9",
+      "Fashioncheque": "https://www.fashioncheque.com/de-de/shopfinder"
+    };
+  }
 
   const bcLinks = {
     "BestChoice Classic": "https://ace-catalog.cadooz.com/frontend/cat/view.do?view=custom_view&lt=default&sortBy=alpha&ptg=vou",
@@ -824,102 +819,14 @@
   }
   let hostIndexCache = { names: null, index: null };
 
-  function runLinker() {
-    if (!isCashbackOptimizerContext()) return;
+  const HEADER_SELECTOR = '.shop-area-header.filter-tag, .voucher-area-header.filter-tag, .item-name';
+  const LINK_SELECTOR = 'a.optimizer-link';
 
-    const directLinksMap = buildNormalizedMap(directLinks);
+  function createEnricher({ cbPrefix = '', onInternalFilter = null, onScrollTarget = null } = {}) {
+    const cleanPrefix = String(cbPrefix || '').trim();
+    const directLinksMap = buildNormalizedMap(createDirectLinks(cleanPrefix));
     const bcLinksMap = buildNormalizedMap(bcLinks);
     const luckyDomainsMap = buildNormalizedMap(luckyDomains);
-
-    if (window.top !== window.self && !document.getElementById('cb-optimizer-iframe-overlay-style')) {
-      const overlayStyle = document.createElement('style');
-      overlayStyle.id = 'cb-optimizer-iframe-overlay-style';
-      overlayStyle.textContent = `
-        .general-center, #top-logo { display: none !important; }
-        body {
-          margin: 0 !important;
-          padding: 0 !important;
-        }
-        .content-wrapper {
-          padding-top: 4px !important;
-          margin-left: auto !important;
-          margin-right: auto !important;
-          width: calc(100% - 24px) !important;
-          max-width: 580px !important;
-          box-sizing: border-box !important;
-        }
-        .filter {
-          margin-top: 4px !important;
-          margin-bottom: 6px !important;
-          margin-left: auto !important;
-          margin-right: auto !important;
-        }
-        html {
-          overflow-y: auto !important;
-          scrollbar-width: thin !important;
-          scrollbar-color: rgba(193, 162, 98, 0.45) transparent !important;
-        }
-        ::-webkit-scrollbar { width: 6px !important; height: 6px !important; }
-        ::-webkit-scrollbar-track { background: transparent !important; }
-        ::-webkit-scrollbar-thumb { background: rgba(193, 162, 98, 0.45) !important; border-radius: 10px !important; }
-        ::-webkit-scrollbar-thumb:hover { background: rgba(193, 162, 98, 0.85) !important; }
-        ::-webkit-scrollbar-corner { background: transparent !important; }
-      `;
-      (document.head || document.documentElement).appendChild(overlayStyle);
-    }
-
-    if (!document.getElementById('cb-optimizer-link-style')) {
-      const linkStyle = document.createElement('style');
-      linkStyle.id = 'cb-optimizer-link-style';
-      linkStyle.textContent = 'a.optimizer-link{color:inherit !important;text-decoration:none !important;border-bottom:1px dotted gray !important;}a.optimizer-link.cb-clickable{cursor:pointer;}';
-      (document.head || document.documentElement).appendChild(linkStyle);
-    }
-
-    if (!isMobileUA()) {
-      const filterTerm = new URLSearchParams(window.location.search).get('filter');
-      if (filterTerm) {
-        const revealPage = () => document.getElementById('cb-optimizer-prehide')?.remove();
-        const scrollToFilter = () => {
-          const filterLower = filterTerm.toLowerCase();
-          const visibleAreas = document.querySelectorAll('.shop-area.visible, .voucher-area.visible');
-          let target = null;
-          for (const area of visibleAreas) {
-            const header = area.querySelector('.shop-area-header.filter-tag, .voucher-area-header.filter-tag');
-            if (header && (header.textContent || "").toLowerCase().includes(filterLower)) {
-              target = header;
-              break;
-            }
-          }
-          if (!target) {
-            const candidates = document.querySelectorAll('.shop-area-header.filter-tag, .voucher-area-header.filter-tag, .item-name');
-            for (const el of candidates) {
-              if ((el.textContent || "").toLowerCase().includes(filterLower)) {
-                target = el;
-                break;
-              }
-            }
-          }
-          if (target) {
-            const y = target.getBoundingClientRect().top + window.pageYOffset - 12;
-            window.scrollTo({ top: y, behavior: 'auto' });
-            requestAnimationFrame(revealPage);
-            return true;
-          }
-          return false;
-        };
-
-        if (!scrollToFilter()) {
-          const scrollObserver = new MutationObserver(() => {
-            if (scrollToFilter()) scrollObserver.disconnect();
-          });
-          scrollObserver.observe(document.documentElement, { childList: true, subtree: true });
-          setTimeout(() => {
-            scrollObserver.disconnect();
-            revealPage();
-          }, 2500);
-        }
-      }
-    }
 
     const voucherSectionCache = new WeakMap();
     const getIsVoucherSection = (el) => {
@@ -947,11 +854,11 @@
     const urlBuilders = {
       "Newsletter": (searchName) => `https://duckduckgo.com/?q=!ducky+${enc(searchName)}+Newsletter`,
       "Corporate Benefits": (searchName) => {
-        const domain = CB_PREFIX ? `${CB_PREFIX}.mitarbeiterangebote.de` : "mitarbeiterangebote.de";
+        const domain = cleanPrefix ? `${cleanPrefix}.mitarbeiterangebote.de` : "mitarbeiterangebote.de";
         return `https://${domain}/search?s=${enc(searchName)}`;
       },
       "benefits.me": (searchName) => {
-        const domain = CB_PREFIX ? `${CB_PREFIX}.benefits.me` : "benefits.me";
+        const domain = cleanPrefix ? `${cleanPrefix}.benefits.me` : "benefits.me";
         return `https://${domain}/search/${enc(searchName)}`;
       },
       "Shopbuddies": (searchName, isVoucher) =>
@@ -979,7 +886,6 @@
     const buildUrl = (text, searchName, isVoucherSection, isItem) => {
       const lowerText = text.toLowerCase();
 
-      // NEU: Bestchoice ergänzt und Filter-Term für "Gutscheingold Grußkarten" angepasst
       if (isItem && (lowerText.includes("wunschgutschein") || lowerText.includes("gutscheingold") || lowerText.includes("bestchoice"))) {
         let filterTerm = text;
         if (lowerText.includes("gutscheingold") && (lowerText.includes("grußkarten") || lowerText.includes("grusskarten"))) {
@@ -1016,10 +922,16 @@
     };
 
     const wireClickableHeader = (el, bubbleEl) => {
-      if (el.querySelector('a.optimizer-link')) return;
+      if (el.querySelector(LINK_SELECTOR)) return;
       wrapInLink(el, '#', (e) => {
+        if (!e.isTrusted && bubbleEl.contains(e.target)) return;
         e.preventDefault();
         e.stopPropagation();
+        const scrollTarget = bubbleEl.dataset?.scrollTarget;
+        if (scrollTarget && typeof onScrollTarget === 'function') {
+          onScrollTarget(scrollTarget);
+          return;
+        }
         try { bubbleEl.click(); }
         catch {
           const ev = new MouseEvent('click', { bubbles: true, cancelable: true, view: window });
@@ -1028,8 +940,6 @@
       });
     };
 
-    const HEADER_SELECTOR = '.shop-area-header.filter-tag, .voucher-area-header.filter-tag, .item-name';
-    const LINK_SELECTOR = 'a.optimizer-link';
     const shopNameOf = (el) => {
       if (!el.querySelector('.cb-mcc')) return (el.textContent || '').replace(/<.*%/, '').trim();
       let text = '';
@@ -1092,14 +1002,14 @@
     };
 
     const enrich = (headers) => {
-      headers.forEach(el => {
+      headers.forEach((el) => {
         if (el.classList.contains('shop-area-header')) {
           addMccHint(el, nameOfHeader(el));
         }
-        if (el.querySelector('a.optimizer-link')) return;
+        if (el.querySelector(LINK_SELECTOR)) return;
 
         const bubble = el.querySelector('.discountBanner');
-        if (bubble && (bubble.hasAttribute('onclick') || typeof bubble.onclick === 'function')) {
+        if (bubble && (bubble.hasAttribute('onclick') || typeof bubble.onclick === 'function' || bubble.hasAttribute('data-scroll-target'))) {
           wireClickableHeader(el, bubble);
           return;
         }
@@ -1116,12 +1026,158 @@
         if (url) {
           const isInternal = url.includes(MAIN_DOMAIN);
           const a = wrapInLink(el, url);
-          a.target = isInternal ? '_self' : '_blank';
-          a.rel = 'noreferrer';
-          a.referrerPolicy = 'no-referrer';
+          if (isInternal && typeof onInternalFilter === 'function') {
+            a.target = '_blank';
+            a.rel = 'noreferrer noopener';
+            a.referrerPolicy = 'no-referrer';
+            try {
+              const filterTerm = new URL(url).searchParams.get('filter');
+              if (filterTerm) {
+                a.addEventListener('click', (e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                  e.preventDefault();
+                  onInternalFilter(filterTerm);
+                });
+              }
+            } catch {}
+          } else {
+            a.target = isInternal ? '_self' : '_blank';
+            a.rel = 'noreferrer';
+            a.referrerPolicy = 'no-referrer';
+          }
         }
       });
     };
+
+    const enrichContainer = (root) => {
+      if (!root) return;
+      enrich(root.querySelectorAll(HEADER_SELECTOR));
+    };
+
+    return { enrich, enrichContainer };
+  }
+
+  // Im Popup-Kontext nur die Enricher-Fabrik synchron exportieren, ohne Content-Script zu starten.
+  if (location.protocol === 'chrome-extension:') {
+    globalThis.__cashbackOptimizerEnricher = { createEnricher };
+    return;
+  }
+
+  // In fremden Iframes (Werbung, Embeds) sofort abbrechen, bevor Storage gelesen wird.
+  if (!isCashbackOptimizerContext() && window.top !== window.self) return;
+
+  SETTINGS = await chrome.storage.sync.get(DEFAULT_SETTINGS);
+  if (!SETTINGS.enabled) return;
+
+  ENABLE_LINK_ENRICHER = SETTINGS.enableLinkEnricher;
+  CB_PREFIX = String(SETTINGS.cbPrefix || '').trim();
+  POPUP_PREFETCH = SETTINGS.popupPrefetch;
+  DESKTOP_IFRAME_PREFETCH = SETTINGS.desktopIframePrefetch;
+  EXCLUDED_DOMAINS = [...new Set([
+    ...(Array.isArray(SETTINGS.excludedDomains) ? SETTINGS.excludedDomains : DEFAULT_EXCLUDED_DOMAINS),
+    ...(Array.isArray(SETTINGS.extraExcludedDomains) ? SETTINGS.extraExcludedDomains : [])
+  ].map((entry) => String(entry).trim().toLowerCase()).filter(Boolean))];
+
+  function runLinker() {
+    if (!isCashbackOptimizerContext()) return;
+
+    const { enrich } = createEnricher({ cbPrefix: CB_PREFIX });
+
+    if (window.top !== window.self && !document.getElementById('cb-optimizer-iframe-overlay-style')) {
+      const overlayStyle = document.createElement('style');
+      overlayStyle.id = 'cb-optimizer-iframe-overlay-style';
+      overlayStyle.textContent = `
+        .general-center, #top-logo { display: none !important; }
+        body {
+          margin: 0 !important;
+          padding: 0 !important;
+        }
+        .content-wrapper {
+          padding-top: 4px !important;
+          margin-left: auto !important;
+          margin-right: auto !important;
+          width: calc(100% - 24px) !important;
+          max-width: 580px !important;
+          box-sizing: border-box !important;
+        }
+        .filter {
+          margin-top: 4px !important;
+          margin-bottom: 6px !important;
+          margin-left: auto !important;
+          margin-right: auto !important;
+        }
+        html {
+          overflow-y: auto !important;
+          scrollbar-width: thin !important;
+          scrollbar-color: rgba(193, 162, 98, 0.45) transparent !important;
+        }
+        ::-webkit-scrollbar { width: 6px !important; height: 6px !important; }
+        ::-webkit-scrollbar-track { background: transparent !important; }
+        ::-webkit-scrollbar-thumb { background: rgba(193, 162, 98, 0.45) !important; border-radius: 10px !important; }
+        ::-webkit-scrollbar-thumb:hover { background: rgba(193, 162, 98, 0.85) !important; }
+        ::-webkit-scrollbar-corner { background: transparent !important; }
+      `;
+      (document.head || document.documentElement).appendChild(overlayStyle);
+    }
+
+    if (!document.getElementById('cb-optimizer-link-style')) {
+      const linkStyle = document.createElement('style');
+      linkStyle.id = 'cb-optimizer-link-style';
+      linkStyle.textContent = 'a.optimizer-link{color:inherit !important;text-decoration:none !important;border-bottom:1px dotted gray !important;}a.optimizer-link.cb-clickable{cursor:pointer;}';
+      (document.head || document.documentElement).appendChild(linkStyle);
+    }
+
+    if (!isMobileUA()) {
+      const filterTerm = new URLSearchParams(window.location.search).get('filter');
+      if (filterTerm) {
+        const revealPage = () => document.getElementById('cb-optimizer-prehide')?.remove();
+        const scrollToFilter = () => {
+          const filterLower = filterTerm.toLowerCase();
+          const visibleAreas = document.querySelectorAll('.shop-area.visible, .voucher-area.visible');
+          let target = null;
+          for (const area of visibleAreas) {
+            const header = area.querySelector('.shop-area-header.filter-tag, .voucher-area-header.filter-tag');
+            if (header && (header.textContent || "").toLowerCase().includes(filterLower)) {
+              target = header;
+              break;
+            }
+          }
+          if (!target && document.readyState === 'complete') {
+            const candidates = document.querySelectorAll('.shop-area-header.filter-tag, .voucher-area-header.filter-tag, .item-name');
+            for (const el of candidates) {
+              if (getComputedStyle(el).display === 'none') continue;
+              if ((el.textContent || "").toLowerCase().includes(filterLower)) {
+                target = el;
+                break;
+              }
+            }
+          }
+          if (target) {
+            const y = target.getBoundingClientRect().top + window.pageYOffset - 12;
+            window.scrollTo({ top: y, behavior: 'auto' });
+            requestAnimationFrame(revealPage);
+            return true;
+          }
+          return false;
+        };
+
+        if (!scrollToFilter()) {
+          const scrollObserver = new MutationObserver(() => {
+            if (scrollToFilter()) scrollObserver.disconnect();
+          });
+          scrollObserver.observe(document.documentElement, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ['class']
+          });
+          setTimeout(() => {
+            scrollObserver.disconnect();
+            revealPage();
+          }, 2500);
+        }
+      }
+    }
 
     // Sichtbare Bereiche zuerst anreichern; versteckte Bereiche im Leerlauf nachziehen.
     const pendingVisible = new Set();
@@ -1254,13 +1310,13 @@
     return [...new Set(names)];
   };
 
-  const SHOP_CACHE_VERSION = '2';
+  const SHOP_CACHE_VERSION = '3';
 
   async function getShopNames(force = false) {
     await ensureLocalStorageCache();
     const CACHE_KEY = "names";
     const TIME_KEY = "time";
-    const VERSION_KEY = "namesVersion";
+    const VERSION_KEY = "cache_version";
     const LIFE = 86400000;
 
     const cached = getStorage(CACHE_KEY);
@@ -1564,6 +1620,7 @@
 
   if (isCashbackOptimizerContext()) {
     if (ENABLE_LINK_ENRICHER) runLinker();
+    else document.getElementById('cb-optimizer-prehide')?.remove();
   } else {
     if (SETTINGS.displayMode === 'page') runPopup();
   }

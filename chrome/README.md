@@ -1,4 +1,4 @@
-# Cashback-Optimizer Suite 1.5.4
+# Cashback-Optimizer Suite 1.5.5
 
 Chrome öffnen: `chrome://extensions` → Entwicklermodus → **Entpackte Erweiterung laden** → diesen Ordner auswählen.
 
@@ -13,6 +13,8 @@ Unter **Shop-Liste** in den Einstellungen stehen die Anzahl der geladenen Shops 
 Unter **Anzeige** kann alternativ das bisherige Popup unten rechts auf der Webseite aktiviert werden.
 
 Das bisherige Tampermonkey-Script deaktivieren, damit die Funktionen nicht doppelt ausgeführt werden. Nach Einstellungsänderungen offene Shopseiten neu laden.
+
+Version 1.5.5: Das Toolbar-Popup rendert die passenden Shop- und Gutschein-Karten direkt aus lokal gecachtem HTML (IndexedDB mit Stale-While-Revalidate) statt die komplette 1,6-MB-Seite pro Klick neu in einen Iframe zu laden — inklusive Link-Anreicherung, MCC-Hinweis, Klappfunktion und verknüpften Gutschein-Karten. Zusätzlich wurde ein Cache-Key-Mismatch in `content.js` sowie das `prehide`/`scrollToFilter`-Timing behoben.
 
 Version 1.5.4: Ausschlüsse prüfen Domain und Pfad an der Host-Grenze (ein Eintrag wie `mydealz.de` trifft nicht mehr `notmydealz.de`). Antwortet die Shop-Seite mit deutlich weniger Shops als zuletzt, bleibt der alte Stand aktiv und die Einstellungen zeigen einen Hinweis. Userscript und Android-Asset sind auf derselben Version.
 

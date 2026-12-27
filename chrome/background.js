@@ -1,3 +1,5 @@
+importScripts('card-store.js');
+
 const MAIN_URL = 'https://cashback-optimizer.de/';
 const DEFAULT_EXCLUDED_DOMAINS = [
   'bing.', 'duckduckgo.', 'kleinanzeigen.de',
@@ -21,7 +23,7 @@ const HOST_OVERRIDES = {
 
 // Wird erhöht, wenn sich Extraktion oder Format der Shop-Liste ändert.
 // Ein Versionswechsel verwirft den lokalen Cache, damit neue Shops sofort greifen.
-const SHOP_CACHE_VERSION = '2';
+const SHOP_CACHE_VERSION = '3';
 const SHOP_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 // Nach einem Fehltreffer wird höchstens alle 10 Minuten frisch nachgeladen.
 const SHOP_REVALIDATE_COOLDOWN_MS = 10 * 60 * 1000;
@@ -31,6 +33,7 @@ const SHOP_LIST_MIN_RATIO = 0.5;
 const SHOP_LIST_MIN_SAFE_COUNT = 20;
 
 let namesPromise = null;
+let inFlightFetch = null;
 let shopNamesInMemory = null;
 let lastRevalidateAt = 0;
 const badgeGenerations = new Map();
@@ -125,26 +128,51 @@ async function readCachedShopNames() {
 }
 
 async function fetchShopNames() {
-  const response = await fetch(MAIN_URL, { credentials: 'omit', cache: 'no-cache' });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  const names = parseShopNames(await response.text());
-  // Eine leere Antwort wird nicht gespeichert.
-  if (names.length === 0) return names;
-  const previous = await readStoredShopNames();
-  if (previous.length >= SHOP_LIST_MIN_SAFE_COUNT && names.length < previous.length * SHOP_LIST_MIN_RATIO) {
-    // Unvollständige Antwort: alten Stand behalten und im Popup warnen.
+  if (inFlightFetch) return inFlightFetch;
+  inFlightFetch = (async () => {
+    const response = await fetch(MAIN_URL, { credentials: 'omit', cache: 'no-cache' });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const html = await response.text();
+    const parsed = globalThis.CashbackCardStore?.parseOptimizerHtml(html);
+    const names = parsed?.shopNames?.length ? parsed.shopNames : parseShopNames(html);
+    const voucherNames = parsed?.voucherNames || [];
+    const cards = parsed?.cards || [];
+    // Eine leere Antwort wird nicht gespeichert.
+    if (names.length === 0) return names;
+    const previous = await readStoredShopNames();
+    if (previous.length >= SHOP_LIST_MIN_SAFE_COUNT && names.length < previous.length * SHOP_LIST_MIN_RATIO) {
+      // Unvollständige Antwort: alten Stand behalten und im Popup warnen.
+      await chrome.storage.local.set({
+        cb_optimizer_incomplete: JSON.stringify({ found: names.length, expected: previous.length, time: Date.now() })
+      });
+      return previous;
+    }
+    const now = Date.now();
+    if (cards.length > 0 && globalThis.CashbackCardStore?.saveCards) {
+      await globalThis.CashbackCardStore.saveCards(cards, {
+        version: SHOP_CACHE_VERSION,
+        updatedAt: now,
+        shopCount: names.length,
+        voucherCount: voucherNames.length
+      }).catch(() => {});
+    }
     await chrome.storage.local.set({
-      cb_optimizer_incomplete: JSON.stringify({ found: names.length, expected: previous.length, time: Date.now() })
+      cb_optimizer_names: JSON.stringify(names),
+      cb_optimizer_vouchers: JSON.stringify(voucherNames),
+      cb_optimizer_time: String(now),
+      cb_optimizer_cache_version: SHOP_CACHE_VERSION,
+      cb_optimizer_incomplete: ''
     });
-    return previous;
+    shopNamesInMemory = names;
+    namesPromise = Promise.resolve(names);
+    return names;
+  })();
+
+  try {
+    return await inFlightFetch;
+  } finally {
+    inFlightFetch = null;
   }
-  await chrome.storage.local.set({
-    cb_optimizer_names: JSON.stringify(names),
-    cb_optimizer_time: String(Date.now()),
-    cb_optimizer_cache_version: SHOP_CACHE_VERSION,
-    cb_optimizer_incomplete: ''
-  });
-  return names;
 }
 
 async function getShopNames() {
@@ -305,6 +333,42 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return true;
   }
 
+  if (message?.type === 'cashbackOptimizerEnsureCards') {
+    (async () => {
+      try {
+        const meta = await globalThis.CashbackCardStore?.getMeta().catch(() => null);
+        const hasValidCards = Boolean(
+          meta
+          && meta.version === SHOP_CACHE_VERSION
+          && meta.count > 0
+        );
+        const isFresh = hasValidCards && (Date.now() - Number(meta.updatedAt || 0) < SHOP_CACHE_TTL_MS);
+
+        if (!message.force && isFresh) {
+          sendResponse({ ok: true, cached: true, count: meta.count, updatedAt: meta.updatedAt });
+          return;
+        }
+        if (message.backgroundOnly && hasValidCards) {
+          fetchShopNames().catch(() => {});
+          sendResponse({ ok: true, cached: true, refreshing: true, count: meta.count, updatedAt: meta.updatedAt });
+          return;
+        }
+        const names = await fetchShopNames();
+        const updatedMeta = await globalThis.CashbackCardStore?.getMeta().catch(() => null);
+        sendResponse({
+          ok: names.length > 0,
+          cached: false,
+          count: updatedMeta?.count || names.length,
+          shopCount: names.length,
+          updatedAt: updatedMeta?.updatedAt || Date.now()
+        });
+      } catch (error) {
+        sendResponse({ ok: false, error: String(error?.message || error) });
+      }
+    })();
+    return true;
+  }
+
   if (message?.type === 'cashbackOptimizerRefreshNames') {
     (async () => {
       await clearShopNamesCache();
@@ -388,9 +452,11 @@ chrome.contextMenus?.onClicked.addListener((info, tab) => {
 
 chrome.runtime.onInstalled.addListener(() => {
   setupContextMenu();
+  getShopNames().catch(() => {});
   refreshAllTabs().catch(() => {});
 });
 chrome.runtime.onStartup.addListener(() => {
   setupContextMenu();
+  getShopNames().catch(() => {});
   refreshAllTabs().catch(() => {});
 });
