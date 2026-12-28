@@ -42,7 +42,11 @@ public final class CatalogCheckJobService extends JobService {
             .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
             .setPersisted(true)
             .build();
-        scheduler.schedule(job);
+        try {
+            scheduler.schedule(job);
+        } catch (SecurityException ignored) {
+            // Defensive guard if OS policy restricts background network constraints.
+        }
     }
 
     public static WatchStore.CheckOutcome runCheckNow(Context context, boolean force, boolean notifyUser) {
