@@ -24,6 +24,11 @@
     <div id="searchResults" class="search-results hidden" role="listbox"></div>
   </div>
 
+  <div id="permissionBanner" class="permission-banner hidden">
+    <span>Zugriff auf cashback-optimizer.de erlauben, um alle Shops zu erkennen.</span>
+    <button id="grantHostPermission" type="button">Erlauben</button>
+  </div>
+
   <main id="cashbackView">
     <div id="loading" class="message"><span class="spinner"></span>Shop wird erkannt …</div>
     <div id="unsupported" class="message hidden">
@@ -70,6 +75,7 @@
   </main>
 
   <script src="card-store.js"></script>
+  <script src="card-ui.js"></script>
   <script src="content.js"></script>
   <script src="popup.js"></script>
 </body>

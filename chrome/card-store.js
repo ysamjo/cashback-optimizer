@@ -219,12 +219,32 @@
     });
   }
 
+  async function touchMeta(updatedAt = Date.now()) {
+    const db = await openDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(META_STORE, 'readwrite');
+      const store = tx.objectStore(META_STORE);
+      const req = store.get('summary');
+      let updated = false;
+      req.onsuccess = () => {
+        if (req.result) {
+          store.put({ ...req.result, updatedAt });
+          updated = true;
+        }
+      };
+      tx.oncomplete = () => resolve(updated);
+      tx.onerror = () => reject(tx.error || req.error || new Error('IndexedDB-Metadaten-Schreibfehler'));
+      tx.onabort = () => reject(tx.error || new Error('IndexedDB-Metadaten-Transaktion abgebrochen'));
+    });
+  }
+
   globalThis.CashbackCardStore = {
     unifyTag,
     decodeHtml,
     parseOptimizerHtml,
     saveCards,
     getCardsByKeys,
-    getMeta
+    getMeta,
+    touchMeta
   };
 })();

@@ -1,5 +1,4 @@
-// Prueft, dass alle Stellen dieselbe Suite-Version tragen und Userscript
-// und Android-Asset identisch sind.
+// Prueft, dass alle Stellen dieselbe Suite-Version tragen.
 //
 // Aufruf: node tools/verify-versions.mjs
 
@@ -24,15 +23,6 @@ let failed = false;
 for (const { label, actual, ok } of checks) {
   if (!ok) failed = true;
   console.log(`${ok ? 'OK  ' : 'FEHL'} | ${label}: ${actual ?? '(nicht gefunden)'} (erwartet: ${version})`);
-}
-
-const userscript = read('userscript/cashback-optimizer.user.js');
-const asset = read('android/app/src/main/assets/userscript.js');
-if (userscript !== asset) {
-  failed = true;
-  console.error('FEHL | android/app/src/main/assets/userscript.js unterscheidet sich vom Userscript.');
-} else {
-  console.log('OK   | Userscript und Android-Asset sind identisch.');
 }
 
 if (failed) process.exit(1);

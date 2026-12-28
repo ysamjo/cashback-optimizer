@@ -34,8 +34,8 @@ const SHOP_LIST_MIN_SAFE_COUNT = 20;
 
 let namesPromise = null;
 let inFlightFetch = null;
+let inFlightFetchForced = false;
 let shopNamesInMemory = null;
-let lastRevalidateAt = 0;
 const badgeGenerations = new Map();
 
 const NORMALIZE_SPECIAL = { 'ä': 'ae', 'ö': 'oe', 'ü': 'ue', 'ß': 'ss' };
@@ -127,10 +127,40 @@ async function readCachedShopNames() {
   return null;
 }
 
-async function fetchShopNames() {
-  if (inFlightFetch) return inFlightFetch;
+async function fetchShopNames({ force = false } = {}) {
+  if (inFlightFetch) {
+    if (force && !inFlightFetchForced) {
+      await inFlightFetch.catch(() => {});
+      return fetchShopNames({ force: true });
+    }
+    return inFlightFetch;
+  }
+  inFlightFetchForced = Boolean(force);
   inFlightFetch = (async () => {
-    const response = await fetch(MAIN_URL, { credentials: 'omit', cache: 'no-cache' });
+    const previous = await readStoredShopNames();
+    const meta = await globalThis.CashbackCardStore?.getMeta().catch(() => null);
+    const hasValidCards = Boolean(meta && meta.version === SHOP_CACHE_VERSION && meta.count > 0);
+    const storedMeta = await chrome.storage.local.get(['cb_optimizer_etag', 'cb_optimizer_cache_version']);
+    const storedEtag = (!force && previous.length > 0 && hasValidCards && storedMeta.cb_optimizer_cache_version === SHOP_CACHE_VERSION)
+      ? String(storedMeta.cb_optimizer_etag || '')
+      : '';
+
+    const headers = storedEtag ? { 'If-None-Match': storedEtag } : undefined;
+    const response = await fetch(MAIN_URL, {
+      credentials: 'omit',
+      cache: 'no-cache',
+      ...(headers ? { headers } : {})
+    });
+
+    if (response.status === 304 && previous.length > 0 && hasValidCards) {
+      const now = Date.now();
+      await globalThis.CashbackCardStore?.touchMeta(now).catch(() => {});
+      await chrome.storage.local.set({ cb_optimizer_time: String(now), cb_optimizer_incomplete: '' });
+      shopNamesInMemory = previous;
+      namesPromise = Promise.resolve(previous);
+      return previous;
+    }
+
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const html = await response.text();
     const parsed = globalThis.CashbackCardStore?.parseOptimizerHtml(html);
@@ -139,7 +169,6 @@ async function fetchShopNames() {
     const cards = parsed?.cards || [];
     // Eine leere Antwort wird nicht gespeichert.
     if (names.length === 0) return names;
-    const previous = await readStoredShopNames();
     if (previous.length >= SHOP_LIST_MIN_SAFE_COUNT && names.length < previous.length * SHOP_LIST_MIN_RATIO) {
       // Unvollständige Antwort: alten Stand behalten und im Popup warnen.
       await chrome.storage.local.set({
@@ -156,11 +185,13 @@ async function fetchShopNames() {
         voucherCount: voucherNames.length
       }).catch(() => {});
     }
+    const newEtag = response.headers?.get('ETag') || '';
     await chrome.storage.local.set({
       cb_optimizer_names: JSON.stringify(names),
       cb_optimizer_vouchers: JSON.stringify(voucherNames),
       cb_optimizer_time: String(now),
       cb_optimizer_cache_version: SHOP_CACHE_VERSION,
+      cb_optimizer_etag: newEtag,
       cb_optimizer_incomplete: ''
     });
     shopNamesInMemory = names;
@@ -172,6 +203,7 @@ async function fetchShopNames() {
     return await inFlightFetch;
   } finally {
     inFlightFetch = null;
+    inFlightFetchForced = false;
   }
 }
 
@@ -199,8 +231,10 @@ async function getShopNames() {
 // Wird nur aufgerufen, wenn ein Host gegen die vorhandene Liste nicht erkannt wurde.
 // Fängt neue Shops und unvollständig gespeicherte Listen ab, ohne die Seite zu belasten.
 async function revalidateShopNames() {
+  const state = await chrome.storage.local.get(['cb_optimizer_last_revalidate']);
+  const lastRevalidateAt = Number(state.cb_optimizer_last_revalidate || 0);
   if (Date.now() - lastRevalidateAt < SHOP_REVALIDATE_COOLDOWN_MS) return shopNamesInMemory || [];
-  lastRevalidateAt = Date.now();
+  await chrome.storage.local.set({ cb_optimizer_last_revalidate: String(Date.now()) });
   try {
     const names = await fetchShopNames();
     if (names.length > 0) {
@@ -216,10 +250,9 @@ async function revalidateShopNames() {
 async function clearShopNamesCache() {
   shopNamesInMemory = null;
   namesPromise = null;
-  lastRevalidateAt = 0;
   // Namen und Formatversion bleiben erhalten, damit eine unvollständige
   // Antwort erkannt und im Popup angezeigt werden kann.
-  await chrome.storage.local.remove(['cb_optimizer_time']);
+  await chrome.storage.local.remove(['cb_optimizer_time', 'cb_optimizer_last_revalidate', 'cb_optimizer_etag']);
 }
 
 async function shopCacheInfo() {
@@ -353,7 +386,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           sendResponse({ ok: true, cached: true, refreshing: true, count: meta.count, updatedAt: meta.updatedAt });
           return;
         }
-        const names = await fetchShopNames();
+        const names = await fetchShopNames({ force: Boolean(message.force) });
         const updatedMeta = await globalThis.CashbackCardStore?.getMeta().catch(() => null);
         sendResponse({
           ok: names.length > 0,
@@ -373,7 +406,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     (async () => {
       await clearShopNamesCache();
       try {
-        const names = await fetchShopNames();
+        const names = await fetchShopNames({ force: true });
         shopNamesInMemory = names;
         namesPromise = Promise.resolve(names);
         sendResponse({ ok: true, count: names.length });

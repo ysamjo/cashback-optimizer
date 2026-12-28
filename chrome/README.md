@@ -1,4 +1,4 @@
-# Cashback-Optimizer Suite 1.5.6
+# Cashback-Optimizer Suite 1.5.7
 
 Chrome öffnen: `chrome://extensions` → Entwicklermodus → **Entpackte Erweiterung laden** → diesen Ordner auswählen.
 
@@ -13,6 +13,8 @@ Unter **Shop-Liste** in den Einstellungen stehen die Anzahl der geladenen Shops 
 Unter **Anzeige** kann alternativ das bisherige Popup unten rechts auf der Webseite aktiviert werden.
 
 Das bisherige Tampermonkey-Script deaktivieren, damit die Funktionen nicht doppelt ausgeführt werden. Nach Einstellungsänderungen offene Shopseiten neu laden.
+
+Version 1.5.7: Gemeinsames `card-ui.js`-Modul (entfernt ~400 Zeilen Duplikate zwischen Browser-Popup und Android-App), persistente Revalidierungs-Sperrzeit und `ETag`/`304`-Caching im Service Worker, direkter Firefox-Berechtigungs-Banner beim Erststart, `node --test`-Unit-Tests, Android-Build in CI, Release-Packaging (`npm run package`), aktualisierte `PRIVACY.md` sowie Entfernung toter Android-Altlasten (`userscript.js` u. a.).
 
 Version 1.5.6: Firefox-MV3-Erweiterung (`firefox/`, automatisch aus `chrome/` per `npm run sync:clients` erzeugt, Desktop & Firefox für Android) sowie Umstellung der Android-App auf dieselbe lokale IndexedDB-Karten-Engine (inkl. ETag-Caching, Offline-Modus, Touch-Tooltips, Gutscheinsuche und sofortigem Share-Sheet-/Widget-Start).
 
@@ -38,10 +40,11 @@ Performance-/Regressionsprüfung (Ego Lite): `ego-browser nodejs < tools/verify-
 
 ## Entwicklung
 
-`npm run verify` prüft ohne Netzwerk und ohne Browser: gleiche Versionsstände, identisches Userscript/Android-Asset, MCC- und PAYBACK-Maps in allen drei Clients sowie die Ausschlusslogik. GitHub Actions führt das bei jedem Push und Pull Request aus.
+`npm run verify` prüft ohne Netzwerk und ohne Browser: gleiche Versionsstände, MCC- und PAYBACK-Maps, Ausschlusslogik, Client-Sync (`firefox/` & `android/app/src/main/assets/local/`) sowie Unit-Tests. GitHub Actions führt das (inkl. Android-Build) bei jedem Push und Pull Request aus.
 
-- `npm run generate:mcc` ersetzt die MCC-Map in allen drei Clients aus `data/mcc-merchants.tsv`.
-- `npm run generate:payback` ersetzt die PAYBACK-IDs in allen drei Clients.
+- `npm run generate:mcc` ersetzt die MCC-Map in `chrome/content.js` und `userscript/` aus `data/mcc-merchants.tsv` (anschließend `npm run sync:clients` ausführen).
+- `npm run generate:payback` ersetzt die PAYBACK-IDs in `chrome/content.js` und `userscript/` (anschließend `npm run sync:clients` ausführen).
+- `npm run package` erstellt Chrome-`.zip` und Firefox-`.xpi` (mit `--with-android` auch das Android-APK) in `releases/`.
 - Browser-Tests: `ego-browser nodejs < tools/verify-extension.mjs` und `ego-browser nodejs < tools/verify-link-performance.mjs`.
 
 ## Datenschutz und Lizenz

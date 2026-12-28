@@ -1,6 +1,6 @@
 // Erzeugt und prüft abgeleitete Client-Dateien aus chrome/ (Single Source of Truth):
 //   - firefox/                                   (Firefox MV3 Desktop & Android)
-//   - android/app/src/main/assets/local/         (card-store.js & enricher.js)
+//   - android/app/src/main/assets/local/         (card-store.js, card-ui.js & enricher.js)
 //
 // Aufrufe:
 //   node tools/sync-clients.mjs --write   # Dateien synchronisieren
@@ -18,6 +18,7 @@ const ANDROID_LOCAL_DIR = path.join(ROOT, 'android/app/src/main/assets/local');
 const SHARED_EXTENSION_FILES = [
   'background.js',
   'card-store.js',
+  'card-ui.js',
   'content.js',
   'optimizer-preload.js',
   'popup.css',
@@ -32,6 +33,7 @@ const SHARED_EXTENSION_FILES = [
 
 const ANDROID_SHARED_MAP = [
   ['card-store.js', 'card-store.js'],
+  ['card-ui.js', 'card-ui.js'],
   ['content.js', 'enricher.js'],
 ];
 

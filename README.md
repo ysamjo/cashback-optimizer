@@ -7,21 +7,23 @@ Chrome-Erweiterung, Userscript und Android-App.
 
 - `chrome/` – Chrome-Erweiterung (Manifest V3, Quelle für Firefox & Android-Karten-Engine). Details in `chrome/README.md`.
 - `firefox/` – Firefox-Erweiterung (Manifest V3, Desktop & Android; erzeugt mit `npm run sync:clients`). Details in `firefox/README.md`.
-- `userscript/` – Tampermonkey-Skript. Gleicher Stand wie `android/app/src/main/assets/userscript.js`.
+- `userscript/` – Tampermonkey-Skript für den direkten Browser-Einsatz.
 - `android/` – Android-App (lokale Karten-Engine mit IndexedDB + ETag-Sync, Share-Sheet & Widget).
 - `data/` – MCC-Händlertabelle als Quelle für die MCC-Map.
-- `tools/` – Erzeugen und Prüfen der Maps, Ausschlusslogik, Browser-Tests.
-- `releases/` – ZIP-Pakete der Erweiterung (nicht in Git, da `.gitignore`).
+- `tools/` – Sync, Packaging, Maps, Ausschlusslogik, Unit- und Browser-Tests.
+- `releases/` – Paketierte Chrome-`.zip`, Firefox-`.xpi` und Android-`.apk` (nicht in Git).
 
-## Prüfen
+## Prüfen & Paketieren
 
 ```bash
 npm run verify
+npm run package
 ```
 
-Prüft Versionsstände, Userscript/Android-Gleichstand, MCC- und PAYBACK-Maps sowie
-die Ausschlusslogik. Läuft ohne Netzwerk und ohne Browser, auch in GitHub Actions
-(`.github/workflows/verify.yml`).
+`npm run verify` prüft Versionsstände, MCC- und PAYBACK-Maps, Ausschlusslogik,
+Client-Sync (`firefox/` & `android/assets/local/`) sowie die Unit-Tests. Läuft
+ohne Netzwerk und ohne Browser, auch in GitHub Actions (`.github/workflows/verify.yml`,
+inkl. Android-Gradle-Build).
 
 Maps neu erzeugen (braucht Netzwerk zu cashback-optimizer.de und payback.de):
 
