@@ -1,4 +1,4 @@
-importScripts('card-store.js');
+if (typeof importScripts === 'function') importScripts('card-store.js');
 
 const MAIN_URL = 'https://cashback-optimizer.de/';
 const DEFAULT_EXCLUDED_DOMAINS = [

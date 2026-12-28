@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+  <title>Cashback Optimizer</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand">
+      <span class="brand-badge" aria-hidden="true">€</span>
+      <span class="brand-title">Cashback Optimizer</span>
+    </div>
+    <div class="header-actions">
+      <button id="refreshBtn" class="icon-button" type="button" title="Aktualisieren" aria-label="Aktualisieren">↻</button>
+      <button id="openWebBtn" class="icon-button hidden" type="button" title="Auf cashback-optimizer.de öffnen" aria-label="Auf Website öffnen">↗</button>
+      <button id="settingsBtn" class="icon-button" type="button" title="Einstellungen" aria-label="Einstellungen">⚙</button>
+    </div>
+  </header>
+
+  <div id="searchBar" class="search-bar">
+    <div class="search-input-wrapper">
+      <span class="search-icon" aria-hidden="true">🔍</span>
+      <input type="search" id="shopSearch" placeholder="Shop oder Gutschein suchen (z. B. Otto, Zalando)..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+      <button id="clearSearch" class="clear-button hidden" type="button" aria-label="Suche leeren">×</button>
+    </div>
+    <div id="searchResults" class="search-results hidden" role="listbox"></div>
+  </div>
+
+  <main id="mainView">
+    <div id="loadingView" class="message hidden">
+      <span class="spinner"></span>
+      <span id="loadingText">Cashback-Daten werden geladen …</span>
+    </div>
+
+    <div id="homeView" class="home-scroll">
+      <section id="recentSection" class="chip-section hidden">
+        <div class="section-label">Zuletzt gesucht</div>
+        <div id="recentChips" class="chip-grid"></div>
+      </section>
+
+      <section class="chip-section">
+        <div class="section-label">Beliebte Shops</div>
+        <div id="popularChips" class="chip-grid">
+          <button class="chip" type="button" data-shop="Otto">Otto</button>
+          <button class="chip" type="button" data-shop="Media Markt">Media Markt</button>
+          <button class="chip" type="button" data-shop="Zalando">Zalando</button>
+          <button class="chip" type="button" data-shop="Ikea">IKEA</button>
+          <button class="chip" type="button" data-shop="Ebay">eBay</button>
+          <button class="chip" type="button" data-shop="Lidl">Lidl</button>
+          <button class="chip" type="button" data-shop="Baur">Baur</button>
+          <button class="chip" type="button" data-shop="Adidas">Adidas</button>
+          <button class="chip" type="button" data-shop="Douglas">Douglas</button>
+          <button class="chip" type="button" data-shop="Thalia">Thalia</button>
+          <button class="chip" type="button" data-shop="dm">dm</button>
+          <button class="chip" type="button" data-shop="Rossmann">Rossmann</button>
+        </div>
+      </section>
+
+      <section class="chip-section">
+        <div class="section-label">Beliebte Gutscheine</div>
+        <div id="voucherChips" class="chip-grid">
+          <button class="chip chip-voucher" type="button" data-shop="Wunschgutschein">Wunschgutschein</button>
+          <button class="chip chip-voucher" type="button" data-shop="BestChoice Classic">BestChoice Classic</button>
+          <button class="chip chip-voucher" type="button" data-shop="BestChoice Premium">BestChoice Premium</button>
+          <button class="chip chip-voucher" type="button" data-shop="Gutscheingold">Gutscheingold</button>
+        </div>
+      </section>
+
+      <div class="home-meta">
+        <span id="homeCacheMeta">Cache wird geprüft …</span>
+      </div>
+    </div>
+
+    <div id="cardsPanel" class="hidden">
+      <div id="cashbackCards" class="cards-scroll" role="region" aria-label="Cashback-Möglichkeiten"></div>
+      <div id="cashbackFooter" class="cards-footer hidden">
+        <span id="cashbackStatusNote"></span>
+        <button id="openAllResults" class="link-button hidden" type="button">Alle auf Website ↗</button>
+      </div>
+    </div>
+  </main>
+
+  <section id="settingsView" class="settings-scroll hidden">
+    <div class="settings-title">
+      <button id="backBtn" class="icon-button" type="button" aria-label="Zurück">←</button>
+      <strong>Einstellungen</strong>
+    </div>
+    <label class="field">
+      <span>Firmenkürzel</span>
+      <input id="cbPrefix" type="text" placeholder="z. B. samsung" autocomplete="off" autocapitalize="off">
+      <small>Für Corporate Benefits, benefits.me und meinebenefits.de</small>
+    </label>
+    <label class="toggle">
+      <span><strong>Links anreichern</strong><small>Direktlinks, PAYBACK-Shops &amp; MCC-Hinweis anzeigen</small></span>
+      <input id="enableLinkEnricher" type="checkbox">
+    </label>
+    <div class="field">
+      <span>Lokaler Cache</span>
+      <div class="cache-row">
+        <small id="settingsCacheInfo">wird geladen …</small>
+        <button id="settingsRefreshBtn" type="button" class="secondary-btn">Neu laden</button>
+      </div>
+    </div>
+    <div class="actions">
+      <button id="openFullSiteBtn" type="button" class="secondary-btn">Website im Browser ↗</button>
+      <button id="saveSettingsBtn" type="button" class="primary-btn">Speichern</button>
+    </div>
+    <p id="settingsStatus"></p>
+  </section>
+
+  <script src="card-store.js"></script>
+  <script src="enricher.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

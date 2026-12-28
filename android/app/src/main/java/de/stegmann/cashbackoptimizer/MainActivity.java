@@ -5,139 +5,142 @@ import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.graphics.Bitmap;
-import android.graphics.Color;
-import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.text.Editable;
-import android.text.SpannableString;
-import android.text.Spanned;
-import android.text.TextWatcher;
-import android.text.style.ForegroundColorSpan;
-import android.text.style.StyleSpan;
-import android.view.Gravity;
-import android.view.LayoutInflater;
-import android.view.View;
-import android.view.ViewGroup;
 import android.view.WindowInsets;
-import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.webkit.CookieManager;
-import android.webkit.WebChromeClient;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import android.widget.BaseAdapter;
-import android.widget.EditText;
 import android.widget.FrameLayout;
-import android.widget.ImageButton;
-import android.widget.ImageView;
-import android.widget.ListView;
-import android.widget.ProgressBar;
-import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.activity.ComponentActivity;
 import androidx.activity.OnBackPressedCallback;
 
 import org.json.JSONArray;
+import org.json.JSONObject;
 
-import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
-import java.net.URLEncoder;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 public final class MainActivity extends ComponentActivity {
     public static final String ACTION_QUICK_SEARCH = "de.stegmann.cashbackoptimizer.ACTION_QUICK_SEARCH";
-    private static final String MAIN_HOST = "cashback-optimizer.de";
-    private static final String START_URL = "https://" + MAIN_HOST + "/";
+
+    private static final String MAIN_URL = "https://cashback-optimizer.de/";
+    private static final String LOCAL_HOST = "appassets.androidplatform.net";
+    private static final String LOCAL_APP_URL = "https://" + LOCAL_HOST + "/local/app.html";
+    private static final String LOCAL_ASSET_PREFIX = "/local/";
+    private static final String API_CATALOG_PATH = "/api/catalog.html";
+
     private static final String PREFS_NAME = "cashback_optimizer_prefs";
     private static final String KEY_CACHED_SHOPS = "cached_shops_json";
     private static final String KEY_CACHED_SHOPS_TIME = "cached_shops_time";
-    private static final String KEY_RECENT_SHOPS = "recent_shops_json";
-    private static final long SHOP_CACHE_TTL_MS = 24L * 60L * 60L * 1000L;
+    private static final String KEY_CATALOG_ETAG = "catalog_html_etag";
+    private static final String KEY_CATALOG_FETCH_TIME = "catalog_html_fetch_time";
+    private static final long DISK_CACHE_FRESH_MS = 10L * 60L * 1000L;
+    private static final int MAX_CATALOG_BYTES = 10 * 1024 * 1024;
+    private static final int MIN_CATALOG_BYTES = 10 * 1024;
+
+    private static final Set<String> ALLOWED_LOCAL_ASSETS = Collections.unmodifiableSet(
+        new LinkedHashSet<>(Arrays.asList("app.html", "app.css", "app.js", "card-store.js", "enricher.js"))
+    );
+
+    private static final Map<String, String> HOST_OVERRIDES = createHostOverrides();
+    private static Map<String, String> createHostOverrides() {
+        Map<String, String> map = new LinkedHashMap<>();
+        map.put("store.google.com", "Google Store");
+        map.put("netto-online.de", "Netto MD");
+        map.put("baur.de", "Baur");
+        map.put("g-star.com", "G-Star RAW");
+        map.put("otto.de", "Otto");
+        map.put("rossmann.de", "Rossmann");
+        map.put("snipes.com", "SNIPES");
+        map.put("store.steampowered.com", "Steam");
+        map.put("booking.com", "Booking.com");
+        return Collections.unmodifiableMap(map);
+    }
 
     private static final String[] DEFAULT_POPULAR_SHOPS = {
         "About You", "Acer", "Adidas", "AirBnB", "Aldi Reisen", "AliExpress",
         "Amazon", "Apple", "ASOS", "Baby-Walz", "Baur", "Berge & Meer",
         "Billiger-Mietwagen.de", "Booking.com", "Bücher.de", "C&A", "Cyberport",
-        "Decathlon", "Deichmann", "Deliveroo", "DocMorris", "Douglas", "eBay",
+        "Decathlon", "Deichmann", "Deliveroo", "DocMorris", "Douglas", "Ebay",
         "Eis.de", "Europcar", "Eventim", "Expedia", "Flaconi", "FlixBus",
         "Galeria", "G-Star RAW", "H&M", "Hessnatur", "HolidayCheck", "Home24",
-        "Hotels.com", "IKEA", "Lieferando.de", "Lidl", "MediaMarkt", "Mister Spex",
+        "Hotels.com", "Ikea", "Lieferando.de", "Lidl", "Media Markt", "Mister Spex",
         "Mytheresa", "Netto MD", "Nike", "Notebooksbilliger", "Otto", "Peek & Cloppenburg",
         "Puma", "ReiseBank", "Rossmann", "Saturn", "Shop Apotheke", "Sixt",
         "SNIPES", "Steam", "Tchibo", "Thalia", "TUI", "Wayfair", "Zalando"
     };
 
-    private WebView webView;
-    private ProgressBar progressBar;
-    private String userscript;
-    private boolean userscriptInjectedForPage = false;
-    private long cachedShopsTimestamp = 0L;
-
-    // Schnellsuche UI
-    private View searchOverlay;
-    private EditText editSearchQuery;
-    private ImageButton btnSearchClear;
-    private ListView listSearchResults;
-    private TextView textSearchEmpty;
-    private SearchResultsAdapter searchAdapter;
-
+    private final Object catalogLock = new Object();
     private final List<String> allShops = new ArrayList<>();
-    private final List<String> filteredShops = new ArrayList<>();
-    private final List<String> recentShops = new ArrayList<>();
-    private String currentQuery = "";
+
+    private WebView webView;
+    private boolean appReady = false;
+    private String pendingShop = null;
+    private String pendingSearchQuery = null;
+    private boolean pendingFocusSearch = false;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        userscript = readAsset("userscript.js");
         loadCachedShops();
         createWebView();
 
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override public void handleOnBackPressed() {
-                if (searchOverlay != null && searchOverlay.getVisibility() == View.VISIBLE) {
-                    closeQuickSearch();
+                if (webView == null || !appReady) {
+                    finish();
                     return;
                 }
-                if (webView != null && webView.canGoBack()) {
-                    webView.goBack();
-                    return;
-                }
-                setEnabled(false);
-                getOnBackPressedDispatcher().onBackPressed();
+                webView.evaluateJavascript(
+                    "(function(){ return Boolean(window.AndroidApp && window.AndroidApp.handleBack && window.AndroidApp.handleBack()); })()",
+                    value -> {
+                        if (!"true".equals(value)) {
+                            finish();
+                        }
+                    }
+                );
             }
         });
 
-        if (state != null) {
-            webView.restoreState(state);
-        } else {
-            webView.loadUrl(START_URL);
-        }
-
-        handleSearchIntent(getIntent());
+        webView.loadUrl(LOCAL_APP_URL);
+        handleIncomingIntent(getIntent());
     }
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        handleSearchIntent(intent);
+        handleIncomingIntent(intent);
     }
 
-    private void handleSearchIntent(Intent intent) {
+    private void handleIncomingIntent(Intent intent) {
         if (intent == null) return;
         if (ACTION_QUICK_SEARCH.equals(intent.getAction())) {
-            openQuickSearch();
+            dispatchFocusSearch("");
             return;
         }
         if (Intent.ACTION_SEND.equals(intent.getAction())) {
@@ -148,7 +151,6 @@ public final class MainActivity extends ComponentActivity {
         }
     }
 
-    /** Liest den über das Share-Sheet geteilten Text (Link oder Freitext) aus. */
     private String extractSharedText(Intent intent) {
         String type = intent.getType();
         if (type != null && !type.startsWith("text/")) return null;
@@ -159,34 +161,48 @@ public final class MainActivity extends ComponentActivity {
         return text != null ? text.toString().trim() : null;
     }
 
-    /** Sucht einen bekannten Händler im geteilten Text und öffnet dessen Suchseite. */
     private void handleSharedText(String text) {
         String shop = findShopInText(text);
         if (shop != null) {
-            selectShop(shop);
+            dispatchShowShop(shop);
             return;
         }
         Toast.makeText(this, R.string.share_no_shop, Toast.LENGTH_SHORT).show();
-        openQuickSearchWithQuery(deriveKeyword(text));
+        dispatchFocusSearch(deriveKeyword(text));
     }
 
-    /** Liefert den längsten bekannten Händlernamen, der im Text vorkommt (normalisiert verglichen). */
     private String findShopInText(String text) {
+        java.util.regex.Matcher matcher = android.util.Patterns.WEB_URL.matcher(text);
+        if (matcher.find()) {
+            Uri uri = Uri.parse(matcher.group());
+            String host = uri.getHost();
+            if (host != null) {
+                String lowerHost = host.toLowerCase();
+                for (Map.Entry<String, String> entry : HOST_OVERRIDES.entrySet()) {
+                    String domain = entry.getKey();
+                    if (lowerHost.equals(domain) || lowerHost.endsWith("." + domain)) {
+                        return entry.getValue();
+                    }
+                }
+            }
+        }
+
         String normText = normalize(text);
         String best = null;
         int bestLen = 0;
-        for (String shop : allShops) {
-            String normShop = normalize(shop);
-            if (normShop.length() < 3) continue;
-            if (normText.contains(normShop) && normShop.length() > bestLen) {
-                best = shop;
-                bestLen = normShop.length();
+        synchronized (allShops) {
+            for (String shop : allShops) {
+                String normShop = normalize(shop);
+                if (normShop.length() < 3) continue;
+                if (normText.contains(normShop) && normShop.length() > bestLen) {
+                    best = shop;
+                    bestLen = normShop.length();
+                }
             }
         }
         return best;
     }
 
-    /** Leitet aus dem geteilten Text ein Suchstichwort ab (bei URLs die Domain ohne TLD). */
     private String deriveKeyword(String text) {
         java.util.regex.Matcher matcher = android.util.Patterns.WEB_URL.matcher(text);
         if (matcher.find()) {
@@ -202,104 +218,101 @@ public final class MainActivity extends ComponentActivity {
         return trimmed.length() > 60 ? trimmed.substring(0, 60) : trimmed;
     }
 
-    private void openQuickSearchWithQuery(String query) {
-        openQuickSearch();
-        if (query != null && !query.isEmpty()) {
-            editSearchQuery.setText(query);
-            editSearchQuery.setSelection(query.length());
+    private void dispatchShowShop(String shopName) {
+        pendingShop = shopName;
+        pendingFocusSearch = false;
+        pendingSearchQuery = null;
+        flushPendingAction();
+    }
+
+    private void dispatchFocusSearch(String query) {
+        pendingShop = null;
+        pendingFocusSearch = true;
+        pendingSearchQuery = query != null ? query : "";
+        flushPendingAction();
+    }
+
+    private void flushPendingAction() {
+        if (!appReady || webView == null) return;
+        if (pendingShop != null) {
+            String shop = pendingShop;
+            pendingShop = null;
+            webView.evaluateJavascript(
+                "window.AndroidApp && window.AndroidApp.showShop(" + JSONObject.quote(shop) + ");",
+                null
+            );
+            return;
+        }
+        if (pendingFocusSearch) {
+            String query = pendingSearchQuery != null ? pendingSearchQuery : "";
+            pendingFocusSearch = false;
+            pendingSearchQuery = null;
+            webView.evaluateJavascript(
+                "window.AndroidApp && window.AndroidApp.focusSearch(" + JSONObject.quote(query) + ");",
+                null
+            );
         }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
     private void createWebView() {
         FrameLayout root = new FrameLayout(this);
-
-        progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        progressBar.setMax(100);
+        root.setBackgroundColor(0xFF111111);
 
         webView = new WebView(this);
+        webView.setBackgroundColor(0xFF213044);
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        settings.setBuiltInZoomControls(true);
+        settings.setBuiltInZoomControls(false);
         settings.setDisplayZoomControls(false);
 
-        // Automatischer Dark Mode für die WebView
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            settings.setAlgorithmicDarkeningAllowed(true);
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            settings.setForceDark(WebSettings.FORCE_DARK_AUTO);
+            settings.setAlgorithmicDarkeningAllowed(false);
         }
 
-        CookieManager.getInstance().setAcceptCookie(true);
+        CookieManager.getInstance().setAcceptCookie(false);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, false);
 
-        webView.setWebChromeClient(new WebChromeClient() {
-            @Override public void onProgressChanged(WebView view, int progress) {
-                progressBar.setProgress(progress);
-                progressBar.setVisibility(progress < 100 ? View.VISIBLE : View.GONE);
-            }
-        });
+        webView.addJavascriptInterface(new AndroidBridge(), "AndroidBridge");
 
         webView.setWebViewClient(new WebViewClient() {
+            @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                Uri uri = request.getUrl();
+                if (uri == null || !"https".equalsIgnoreCase(uri.getScheme()) || !LOCAL_HOST.equalsIgnoreCase(uri.getHost())) {
+                    return super.shouldInterceptRequest(view, request);
+                }
+                String path = uri.getPath();
+                if (API_CATALOG_PATH.equals(path)) {
+                    boolean force = "1".equals(uri.getQueryParameter("force"));
+                    return handleCatalogRequest(force);
+                }
+                if (path != null && path.startsWith(LOCAL_ASSET_PREFIX)) {
+                    String name = path.substring(LOCAL_ASSET_PREFIX.length());
+                    return serveLocalAsset(name);
+                }
+                return textResponse(404, "Not Found", "Not Found");
+            }
+
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                if (isMainSite(request.getUrl())) return false;
-                openExternally(request.getUrl());
+                Uri uri = request.getUrl();
+                if (uri != null && "https".equalsIgnoreCase(uri.getScheme()) && LOCAL_HOST.equalsIgnoreCase(uri.getHost())) {
+                    return false;
+                }
+                openExternally(uri);
                 return true;
-            }
-            @Override public void onPageCommitVisible(WebView view, String url) {
-                if (isMainSite(Uri.parse(url)) && !userscriptInjectedForPage) {
-                    userscriptInjectedForPage = true;
-                    injectUserscript();
-                }
-            }
-            @Override public void onPageFinished(WebView view, String url) {
-                progressBar.setVisibility(View.GONE);
-                if (isMainSite(Uri.parse(url))) {
-                    if (!userscriptInjectedForPage) {
-                        userscriptInjectedForPage = true;
-                        injectUserscript();
-                    }
-                    boolean cacheStale = allShops.size() <= DEFAULT_POPULAR_SHOPS.length
-                        || (System.currentTimeMillis() - cachedShopsTimestamp) > SHOP_CACHE_TTL_MS;
-                    if (cacheStale) {
-                        webView.postDelayed(MainActivity.this::extractShopNamesFromPage, 1500);
-                    }
-                }
-            }
-            @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
-                userscriptInjectedForPage = false;
-                progressBar.setVisibility(View.VISIBLE);
             }
         });
 
         root.addView(webView, new FrameLayout.LayoutParams(-1, -1));
-        root.addView(progressBar, new FrameLayout.LayoutParams(-1, dp(3)));
 
-        // Floating Schnellsuche Button
-        ImageView fabSearch = new ImageView(this);
-        fabSearch.setImageResource(R.drawable.ic_search);
-        fabSearch.setBackgroundResource(R.drawable.fab_search_bg);
-        fabSearch.setContentDescription(getString(R.string.widget_name));
-        fabSearch.setElevation(dp(6));
-        fabSearch.setPadding(dp(13), dp(13), dp(13), dp(13));
-        fabSearch.setOnClickListener(v -> openQuickSearch());
-
-        FrameLayout.LayoutParams fabParams = new FrameLayout.LayoutParams(dp(50), dp(50), Gravity.BOTTOM | Gravity.END);
-        fabParams.setMargins(0, 0, dp(18), dp(18));
-        root.addView(fabSearch, fabParams);
-
-        // Schnellsuche Overlay
-        setupSearchOverlay(root);
-
-        // System Insets
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             root.setOnApplyWindowInsetsListener((view, insets) -> {
                 int topInset = insets.getInsets(WindowInsets.Type.statusBars()).top;
-                int bottomInset = insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
+                int bottomInset = insets.getInsets(WindowInsets.Type.navigationBars() | WindowInsets.Type.ime()).bottom;
                 int leftInset = insets.getInsets(WindowInsets.Type.displayCutout()).left;
                 int rightInset = insets.getInsets(WindowInsets.Type.displayCutout()).right;
                 view.setPadding(leftInset, topInset, rightInset, bottomInset);
@@ -310,287 +323,234 @@ public final class MainActivity extends ComponentActivity {
         setContentView(root);
     }
 
-    private void setupSearchOverlay(FrameLayout root) {
-        searchOverlay = LayoutInflater.from(this).inflate(R.layout.search_overlay, root, false);
-        editSearchQuery = searchOverlay.findViewById(R.id.edit_search_query);
-        btnSearchClear = searchOverlay.findViewById(R.id.btn_search_clear);
-        listSearchResults = searchOverlay.findViewById(R.id.list_search_results);
-        textSearchEmpty = searchOverlay.findViewById(R.id.text_search_empty);
-
-        searchAdapter = new SearchResultsAdapter();
-        listSearchResults.setAdapter(searchAdapter);
-
-        searchOverlay.findViewById(R.id.btn_search_back).setOnClickListener(v -> closeQuickSearch());
-        searchOverlay.setOnClickListener(v -> closeQuickSearch());
-
-        btnSearchClear.setOnClickListener(v -> {
-            editSearchQuery.setText("");
-            filterShops("");
-        });
-
-        editSearchQuery.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
-                String query = s.toString();
-                btnSearchClear.setVisibility(query.isEmpty() ? View.GONE : View.VISIBLE);
-                filterShops(query);
-            }
-            @Override public void afterTextChanged(Editable s) {}
-        });
-
-        editSearchQuery.setOnEditorActionListener((v, actionId, event) -> {
-            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
-                if (!filteredShops.isEmpty()) {
-                    selectShop(filteredShops.get(0));
-                } else {
-                    String query = editSearchQuery.getText().toString().trim();
-                    if (!query.isEmpty()) selectShop(query);
-                }
-                return true;
-            }
-            return false;
-        });
-
-        listSearchResults.setOnItemClickListener((parent, view, position, id) -> {
-            if (position >= 0 && position < filteredShops.size()) {
-                selectShop(filteredShops.get(position));
-            }
-        });
-
-        root.addView(searchOverlay, new FrameLayout.LayoutParams(-1, -1));
-    }
-
-    public void openQuickSearch() {
-        if (searchOverlay == null) return;
-        searchOverlay.setVisibility(View.VISIBLE);
-        filterShops(editSearchQuery.getText().toString());
-        editSearchQuery.requestFocus();
-
-        editSearchQuery.postDelayed(() -> {
-            InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-            if (imm != null) imm.showSoftInput(editSearchQuery, InputMethodManager.SHOW_IMPLICIT);
-        }, 120);
-    }
-
-    public void closeQuickSearch() {
-        if (searchOverlay == null || searchOverlay.getVisibility() != View.VISIBLE) return;
-        InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-        if (imm != null) imm.hideSoftInputFromWindow(editSearchQuery.getWindowToken(), 0);
-        searchOverlay.setVisibility(View.GONE);
-    }
-
-    private void saveRecentShop(String shopName) {
-        if (shopName == null || shopName.trim().isEmpty()) return;
-        String clean = shopName.trim();
-        recentShops.remove(clean);
-        recentShops.add(0, clean);
-        while (recentShops.size() > 5) {
-            recentShops.remove(recentShops.size() - 1);
+    private WebResourceResponse serveLocalAsset(String fileName) {
+        if (fileName == null || !ALLOWED_LOCAL_ASSETS.contains(fileName)) {
+            return textResponse(404, "Not Found", "Not Found");
         }
         try {
-            getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-                .edit()
-                .putString(KEY_RECENT_SHOPS, new JSONArray(recentShops).toString())
-                .apply();
-        } catch (Exception ignored) {}
+            InputStream stream = getAssets().open("local/" + fileName);
+            Map<String, String> headers = new HashMap<>();
+            headers.put("Cache-Control", "no-cache");
+            return new WebResourceResponse(mimeTypeFor(fileName), "UTF-8", 200, "OK", headers, stream);
+        } catch (IOException e) {
+            return textResponse(404, "Not Found", "Missing asset");
+        }
     }
 
-    private void selectShop(String shopName) {
-        saveRecentShop(shopName);
-        closeQuickSearch();
+    private WebResourceResponse handleCatalogRequest(boolean force) {
+        synchronized (catalogLock) {
+            File cacheFile = new File(getCacheDir(), "catalog.html");
+            SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            long lastFetch = prefs.getLong(KEY_CATALOG_FETCH_TIME, 0L);
+            String etag = prefs.getString(KEY_CATALOG_ETAG, null);
+
+            if (!force && cacheFile.exists() && (System.currentTimeMillis() - lastFetch) < DISK_CACHE_FRESH_MS) {
+                return streamCacheFile(cacheFile, false, false);
+            }
+
+            HttpURLConnection conn = null;
+            try {
+                conn = (HttpURLConnection) new URL(MAIN_URL).openConnection();
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(10_000);
+                conn.setReadTimeout(15_000);
+                conn.setInstanceFollowRedirects(true);
+                conn.setRequestProperty("User-Agent", "CashbackOptimizerAndroid/" + getAppVersionName());
+                if (!force && etag != null && !etag.isEmpty() && cacheFile.exists()) {
+                    conn.setRequestProperty("If-None-Match", etag);
+                }
+
+                int code = conn.getResponseCode();
+                if (code == HttpURLConnection.HTTP_NOT_MODIFIED && cacheFile.exists()) {
+                    prefs.edit().putLong(KEY_CATALOG_FETCH_TIME, System.currentTimeMillis()).apply();
+                    return streamCacheFile(cacheFile, true, false);
+                }
+
+                if (code >= 200 && code < 300) {
+                    byte[] bytes = readBounded(conn.getInputStream(), MAX_CATALOG_BYTES);
+                    String bodyCheck = bytes.length >= MIN_CATALOG_BYTES
+                        ? new String(bytes, StandardCharsets.UTF_8)
+                        : "";
+                    if (bodyCheck.contains("shop-area-header")) {
+                        File tmp = new File(getCacheDir(), "catalog.html.tmp");
+                        try (FileOutputStream out = new FileOutputStream(tmp)) {
+                            out.write(bytes);
+                        }
+                        if (!tmp.renameTo(cacheFile)) {
+                            try (FileOutputStream out = new FileOutputStream(cacheFile)) {
+                                out.write(bytes);
+                            }
+                            //noinspection ResultOfMethodCallIgnored
+                            tmp.delete();
+                        }
+                        String newEtag = conn.getHeaderField("ETag");
+                        SharedPreferences.Editor editor = prefs.edit()
+                            .putLong(KEY_CATALOG_FETCH_TIME, System.currentTimeMillis());
+                        if (newEtag != null && !newEtag.isEmpty()) {
+                            editor.putString(KEY_CATALOG_ETAG, newEtag);
+                        } else {
+                            editor.remove(KEY_CATALOG_ETAG);
+                        }
+                        editor.apply();
+                        Map<String, String> headers = new HashMap<>();
+                        headers.put("Cache-Control", "no-store");
+                        return new WebResourceResponse(
+                            "text/html",
+                            "UTF-8",
+                            200,
+                            "OK",
+                            headers,
+                            new ByteArrayInputStream(bytes)
+                        );
+                    }
+                }
+            } catch (Exception ignored) {
+                // Offline oder Netzwerkfehler -> Fallback auf vorhandenen Disk-Cache
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+
+            if (cacheFile.exists()) {
+                return streamCacheFile(cacheFile, false, true);
+            }
+            return textResponse(503, "Service Unavailable", "Offline");
+        }
+    }
+
+    private WebResourceResponse streamCacheFile(File cacheFile, boolean notModified, boolean offline) {
         try {
-            String filterUrl = "https://" + MAIN_HOST + "/?filter=" + URLEncoder.encode(shopName, "UTF-8");
-            webView.loadUrl(filterUrl);
-        } catch (Exception e) {
-            webView.loadUrl(START_URL);
+            Map<String, String> headers = new HashMap<>();
+            headers.put("Cache-Control", "no-store");
+            if (notModified) headers.put("X-Catalog-Not-Modified", "1");
+            if (offline) headers.put("X-Catalog-Offline", "1");
+            return new WebResourceResponse("text/html", "UTF-8", 200, "OK", headers, new FileInputStream(cacheFile));
+        } catch (IOException e) {
+            return textResponse(503, "Service Unavailable", "Cache read error");
+        }
+    }
+
+    private static byte[] readBounded(InputStream in, int maxBytes) throws IOException {
+        try (InputStream input = in; ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[16384];
+            int total = 0;
+            int n;
+            while ((n = input.read(buf)) != -1) {
+                total += n;
+                if (total > maxBytes) throw new IOException("Catalog exceeds size limit");
+                out.write(buf, 0, n);
+            }
+            return out.toByteArray();
+        }
+    }
+
+    private static WebResourceResponse textResponse(int code, String reason, String body) {
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Cache-Control", "no-store");
+        return new WebResourceResponse(
+            "text/plain",
+            "UTF-8",
+            code,
+            reason,
+            headers,
+            new ByteArrayInputStream(body.getBytes(StandardCharsets.UTF_8))
+        );
+    }
+
+    private static String mimeTypeFor(String name) {
+        if (name.endsWith(".html")) return "text/html";
+        if (name.endsWith(".css")) return "text/css";
+        if (name.endsWith(".js")) return "application/javascript";
+        return "application/octet-stream";
+    }
+
+    private final class AndroidBridge {
+        @JavascriptInterface public void onAppReady() {
+            runOnUiThread(() -> {
+                appReady = true;
+                flushPendingAction();
+            });
+        }
+
+        @JavascriptInterface public void onCatalogSynced(String shopsJson) {
+            if (shopsJson == null || shopsJson.length() < 4) return;
+            try {
+                JSONArray arr = new JSONArray(shopsJson);
+                if (arr.length() == 0) return;
+                LinkedHashSet<String> set = new LinkedHashSet<>();
+                for (int i = 0; i < arr.length(); i++) {
+                    String name = arr.optString(i);
+                    if (!name.isEmpty()) set.add(name);
+                }
+                synchronized (allShops) {
+                    allShops.clear();
+                    allShops.addAll(set);
+                }
+                getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                    .edit()
+                    .putString(KEY_CACHED_SHOPS, new JSONArray(set).toString())
+                    .putLong(KEY_CACHED_SHOPS_TIME, System.currentTimeMillis())
+                    .apply();
+            } catch (Exception ignored) {}
+        }
+
+        @JavascriptInterface public void openExternalUrl(String url) {
+            if (url == null) return;
+            Uri uri = Uri.parse(url);
+            String scheme = uri.getScheme();
+            if (!"https".equalsIgnoreCase(scheme) && !"http".equalsIgnoreCase(scheme)) return;
+            runOnUiThread(() -> openExternally(uri));
+        }
+
+        @JavascriptInterface public void showKeyboard() {
+            runOnUiThread(() -> {
+                if (webView == null) return;
+                webView.requestFocus();
+                InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                if (imm != null) imm.showSoftInput(webView, InputMethodManager.SHOW_IMPLICIT);
+            });
         }
     }
 
     private static String normalize(String s) {
         if (s == null) return "";
         return s.toLowerCase()
-                .replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("ß", "ss")
-                .replaceAll("[^a-z0-9]", "");
-    }
-
-    private void filterShops(String query) {
-        currentQuery = query != null ? query.trim() : "";
-        filteredShops.clear();
-        String qNorm = normalize(currentQuery);
-
-        if (qNorm.isEmpty()) {
-            // 1. Zuletzt gesuchte Shops (Chronik)
-            for (String recent : recentShops) {
-                if (!filteredShops.contains(recent)) {
-                    filteredShops.add(recent);
-                }
-            }
-            // 2. Beliebte Shops auffüllen
-            for (String shop : allShops) {
-                if (!filteredShops.contains(shop)) {
-                    filteredShops.add(shop);
-                }
-                if (filteredShops.size() >= 25) break;
-            }
-        } else {
-            List<String> starts = new ArrayList<>();
-            List<String> contains = new ArrayList<>();
-            for (String shop : allShops) {
-                String sNorm = normalize(shop);
-                if (sNorm.startsWith(qNorm)) {
-                    starts.add(shop);
-                } else if (sNorm.contains(qNorm)) {
-                    contains.add(shop);
-                }
-                if (starts.size() + contains.size() >= 25) break;
-            }
-            filteredShops.addAll(starts);
-            filteredShops.addAll(contains);
-        }
-
-        searchAdapter.notifyDataSetChanged();
-        textSearchEmpty.setVisibility(filteredShops.isEmpty() ? View.VISIBLE : View.GONE);
-        listSearchResults.setVisibility(filteredShops.isEmpty() ? View.GONE : View.VISIBLE);
+            .replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("ß", "ss")
+            .replaceAll("[^a-z0-9]", "");
     }
 
     private void loadCachedShops() {
-        allShops.clear();
-        recentShops.clear();
-        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-
-        String recentJson = prefs.getString(KEY_RECENT_SHOPS, null);
-        if (recentJson != null) {
-            try {
-                JSONArray rArr = new JSONArray(recentJson);
-                for (int i = 0; i < rArr.length(); i++) {
-                    String name = rArr.optString(i);
-                    if (!name.isEmpty() && !recentShops.contains(name)) recentShops.add(name);
-                }
-            } catch (Exception ignored) {}
-        }
-
-        cachedShopsTimestamp = prefs.getLong(KEY_CACHED_SHOPS_TIME, 0L);
-        String json = prefs.getString(KEY_CACHED_SHOPS, null);
-        if (json != null) {
-            try {
-                JSONArray arr = new JSONArray(json);
-                for (int i = 0; i < arr.length(); i++) {
-                    String name = arr.optString(i);
-                    if (!name.isEmpty()) allShops.add(name);
-                }
-            } catch (Exception ignored) {}
-        }
-
-        if (allShops.isEmpty()) {
-            allShops.addAll(Arrays.asList(DEFAULT_POPULAR_SHOPS));
-        }
-    }
-
-    private void extractShopNamesFromPage() {
-        if (webView == null) return;
-        webView.evaluateJavascript(
-            "(function() { " +
-            "  try { " +
-            "    var nodes = document.querySelectorAll('.shop-area-header.filter-tag'); " +
-            "    var names = []; " +
-            "    for (var i = 0; i < nodes.length; i++) { " +
-            "      var n = nodes[i], t = ''; " +
-            "      for (var j = 0; j < n.childNodes.length; j++) { " +
-            "        var c = n.childNodes[j]; " +
-            "        if (c.nodeType === 1 && c.classList && c.classList.contains('cb-mcc')) continue; " +
-            "        t += c.textContent || ''; " +
-            "      } " +
-            "      t = t.replace(/\\s+/g, ' ').trim(); " +
-            "      if (t) names.push(t); " +
-            "    } " +
-            "    return JSON.stringify(names); " +
-            "  } catch(e) { return '[]'; } " +
-            "})()",
-            value -> {
-                if (value == null || value.length() <= 4 || "null".equals(value)) return;
+        synchronized (allShops) {
+            allShops.clear();
+            SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            String json = prefs.getString(KEY_CACHED_SHOPS, null);
+            if (json != null) {
                 try {
-                    // JSON-String parsen (value ist ein JSON-String eines JSON-Arrays)
-                    String raw = value.startsWith("\"") && value.endsWith("\"")
-                            ? new org.json.JSONTokener(value).nextValue().toString()
-                            : value;
-                    JSONArray arr = new JSONArray(raw);
-                    if (arr.length() > 0) {
-                        LinkedHashSet<String> set = new LinkedHashSet<>();
-                        for (int i = 0; i < arr.length(); i++) {
-                            String name = arr.optString(i);
-                            if (!name.isEmpty()) set.add(name);
-                        }
-                        allShops.clear();
-                        allShops.addAll(set);
-                        cachedShopsTimestamp = System.currentTimeMillis();
-
-                        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-                            .edit()
-                            .putString(KEY_CACHED_SHOPS, new JSONArray(allShops).toString())
-                            .putLong(KEY_CACHED_SHOPS_TIME, cachedShopsTimestamp)
-                            .apply();
+                    JSONArray arr = new JSONArray(json);
+                    for (int i = 0; i < arr.length(); i++) {
+                        String name = arr.optString(i);
+                        if (!name.isEmpty()) allShops.add(name);
                     }
                 } catch (Exception ignored) {}
             }
-        );
-    }
-
-    private final class SearchResultsAdapter extends BaseAdapter {
-        @Override public int getCount() { return filteredShops.size(); }
-        @Override public Object getItem(int position) { return filteredShops.get(position); }
-        @Override public long getItemId(int position) { return position; }
-        @Override public View getView(int position, View convertView, ViewGroup parent) {
-            View view = convertView != null ? convertView : LayoutInflater.from(parent.getContext()).inflate(R.layout.item_search_result, parent, false);
-            TextView nameView = view.findViewById(R.id.text_shop_name);
-            TextView badgeView = view.findViewById(R.id.text_shop_badge);
-            String shopName = filteredShops.get(position);
-
-            boolean isRecent = currentQuery.isEmpty() && recentShops.contains(shopName);
-            if (isRecent) {
-                nameView.setText("🕒 " + shopName);
-                if (badgeView != null) {
-                    badgeView.setText(getString(R.string.recent_search_badge));
-                    badgeView.setTextColor(Color.parseColor("#B5964C"));
-                }
-            } else {
-                if (!currentQuery.isEmpty()) {
-                    String shopLower = shopName.toLowerCase();
-                    String queryLower = currentQuery.toLowerCase();
-                    int matchIdx = shopLower.indexOf(queryLower);
-                    if (matchIdx >= 0) {
-                        SpannableString spannable = new SpannableString(shopName);
-                        spannable.setSpan(new ForegroundColorSpan(Color.parseColor("#B5964C")),
-                                matchIdx, matchIdx + currentQuery.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                        spannable.setSpan(new StyleSpan(Typeface.BOLD),
-                                matchIdx, matchIdx + currentQuery.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                        nameView.setText(spannable);
-                    } else {
-                        nameView.setText(shopName);
-                    }
-                } else {
-                    nameView.setText(shopName);
-                }
-                if (badgeView != null) {
-                    badgeView.setText("Cashback →");
-                    badgeView.setTextColor(Color.parseColor("#997C2E"));
-                }
+            if (allShops.isEmpty()) {
+                allShops.addAll(Arrays.asList(DEFAULT_POPULAR_SHOPS));
             }
-            return view;
         }
     }
 
-    /** Lädt das Userscript (GM_*-APIs fehlen im WebView – das Script fällt selbst auf localStorage/fetch zurück). */
-    private void injectUserscript() {
-        if (userscript == null || userscript.isEmpty()) return;
-        webView.evaluateJavascript(userscript, null);
-    }
-
-    private boolean isMainSite(Uri uri) {
-        String host = uri.getHost();
-        return host != null && (host.equals(MAIN_HOST) || host.endsWith("." + MAIN_HOST));
+    private String getAppVersionName() {
+        try {
+            String name = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            return (name != null && !name.isEmpty()) ? name : "1.5";
+        } catch (Exception e) {
+            return "1.5";
+        }
     }
 
     private void openExternally(Uri uri) {
+        if (uri == null) return;
+        String scheme = uri.getScheme();
+        if (!"https".equalsIgnoreCase(scheme) && !"http".equalsIgnoreCase(scheme)) return;
         try {
             startActivity(new Intent(Intent.ACTION_VIEW, uri));
         } catch (ActivityNotFoundException e) {
@@ -598,30 +558,14 @@ public final class MainActivity extends ComponentActivity {
         }
     }
 
-    private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
-
-    private String readAsset(String name) {
-        try (InputStream in = getAssets().open(name);
-             BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
-            StringBuilder sb = new StringBuilder();
-            String line;
-            while ((line = reader.readLine()) != null) sb.append(line).append('\n');
-            return sb.toString();
-        } catch (Exception e) {
-            return null;
-        }
-    }
-
-    @Override protected void onSaveInstanceState(Bundle state) {
-        super.onSaveInstanceState(state);
-        webView.saveState(state);
-    }
-
     @Override protected void onDestroy() {
         if (webView != null) {
-            ViewGroup parent = (ViewGroup) webView.getParent();
-            if (parent != null) parent.removeView(webView);
+            webView.removeJavascriptInterface("AndroidBridge");
+            if (webView.getParent() instanceof FrameLayout) {
+                ((FrameLayout) webView.getParent()).removeView(webView);
+            }
             webView.destroy();
+            webView = null;
         }
         super.onDestroy();
     }

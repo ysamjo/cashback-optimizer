@@ -15,6 +15,7 @@ const checks = [];
 const expect = (label, actual) => checks.push({ label, actual, ok: actual === version });
 
 expect('chrome/manifest.json', JSON.parse(read('chrome/manifest.json')).version);
+expect('firefox/manifest.json', JSON.parse(read('firefox/manifest.json')).version);
 expect('chrome/README.md', (read('chrome/README.md').match(/^# Cashback-Optimizer Suite (\S+)/) || [])[1]);
 expect('userscript @version', (read('userscript/cashback-optimizer.user.js').match(/^\/\/ @version\s+(\S+)/m) || [])[1]);
 expect('android versionName', (read('android/app/build.gradle.kts').match(/versionName\s*=\s*"([^"]+)"/) || [])[1]);

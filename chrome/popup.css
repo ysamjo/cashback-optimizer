@@ -72,6 +72,7 @@ main { height: 436px; background: #213044; overflow: hidden; }
 .cards-scroll .voucher-area-header { background-color: var(--voucherTitleColor); color: var(--voucherTitleFontColor); }
 .cards-scroll .card-close-btn { margin-left: auto; width: 20px; height: 20px; border: 0; border-radius: 4px; background: rgba(0, 0, 0, 0.22); color: #ffffff; font-size: 14px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0; padding: 0; }
 .cards-scroll .card-close-btn:hover { background: rgba(0, 0, 0, 0.38); }
+.cards-scroll .cb-mcc + .card-close-btn { margin-left: 0; }
 .cards-scroll .type-area { grid-column: 1 / 3; font-weight: 700; padding: 8px 10px 2px; font-size: 12px; }
 .cards-scroll .item-name { grid-column: 1; padding-left: 12px; font-size: 12px; line-height: 1.35; overflow-wrap: anywhere; }
 .cards-scroll .item-value { grid-column: 2; padding-right: 10px; min-width: 72px; max-width: 140px; font-size: 12px; line-height: 1.35; overflow-wrap: anywhere; }

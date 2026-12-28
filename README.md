@@ -5,9 +5,10 @@ Chrome-Erweiterung, Userscript und Android-App.
 
 ## Ordner
 
-- `chrome/` – Chrome-Erweiterung (Manifest V3). Details in `chrome/README.md`.
+- `chrome/` – Chrome-Erweiterung (Manifest V3, Quelle für Firefox & Android-Karten-Engine). Details in `chrome/README.md`.
+- `firefox/` – Firefox-Erweiterung (Manifest V3, Desktop & Android; erzeugt mit `npm run sync:clients`). Details in `firefox/README.md`.
 - `userscript/` – Tampermonkey-Skript. Gleicher Stand wie `android/app/src/main/assets/userscript.js`.
-- `android/` – Android-App (WebView-Hülle um das Userscript).
+- `android/` – Android-App (lokale Karten-Engine mit IndexedDB + ETag-Sync, Share-Sheet & Widget).
 - `data/` – MCC-Händlertabelle als Quelle für die MCC-Map.
 - `tools/` – Erzeugen und Prüfen der Maps, Ausschlusslogik, Browser-Tests.
 - `releases/` – ZIP-Pakete der Erweiterung (nicht in Git, da `.gitignore`).
@@ -25,6 +26,7 @@ die Ausschlusslogik. Läuft ohne Netzwerk und ohne Browser, auch in GitHub Actio
 Maps neu erzeugen (braucht Netzwerk zu cashback-optimizer.de und payback.de):
 
 ```bash
+npm run sync:clients
 npm run generate:mcc
 npm run generate:payback
 ```
