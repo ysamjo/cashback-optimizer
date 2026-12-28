@@ -3,9 +3,9 @@
 //
 // Aufrufe:
 //   node tools/mcc-map.mjs            # JS-Literal ausgeben
-//   node tools/mcc-map.mjs --write    # Map in alle drei Client-Dateien schreiben
+//   node tools/mcc-map.mjs --write    # Map in chrome/content.js & userscript schreiben
 //   node tools/mcc-map.mjs --report   # Treffer/Lücken gegen cashback-optimizer.de
-//   node tools/mcc-map.mjs --check    # drei Client-Dateien vergleichen
+//   node tools/mcc-map.mjs --check    # Quell-Dateien vergleichen (Sync nach Firefox/Android via sync:clients)
 //
 // Regeln:
 //   - Ein exakter Namestreffer hat Vorrang vor einem Alias.
@@ -20,7 +20,6 @@ const TSV = path.join(ROOT, 'data/mcc-merchants.tsv');
 const CLIENT_FILES = [
   'chrome/content.js',
   'userscript/cashback-optimizer.user.js',
-  'android/app/src/main/assets/userscript.js',
 ];
 const MAP_START = 'const SHOP_MCC = {';
 const UA = { 'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36' };

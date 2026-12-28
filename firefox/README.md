@@ -1,4 +1,4 @@
-# Cashback-Optimizer Suite 1.5.6 (Firefox)
+# Cashback-Optimizer Suite 1.5.7 (Firefox)
 
 Abgeleitet aus [chrome/](../chrome/) via `npm run sync:clients`. Keine manuelle Bearbeitung in diesem Ordner – Änderungen immer in `chrome/` vornehmen und anschließend `npm run sync:clients` ausführen.
 

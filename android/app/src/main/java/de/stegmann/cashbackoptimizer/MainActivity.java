@@ -65,7 +65,7 @@ public final class MainActivity extends ComponentActivity {
     private static final int MIN_CATALOG_BYTES = 10 * 1024;
 
     private static final Set<String> ALLOWED_LOCAL_ASSETS = Collections.unmodifiableSet(
-        new LinkedHashSet<>(Arrays.asList("app.html", "app.css", "app.js", "card-store.js", "enricher.js"))
+        new LinkedHashSet<>(Arrays.asList("app.html", "app.css", "app.js", "card-store.js", "card-ui.js", "enricher.js"))
     );
 
     private static final Map<String, String> HOST_OVERRIDES = createHostOverrides();

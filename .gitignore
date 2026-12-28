@@ -10,6 +10,7 @@ local.properties
 *.idsig
 *.zip
 *.xpi
+releases/
 node_modules/
 .idea/
 

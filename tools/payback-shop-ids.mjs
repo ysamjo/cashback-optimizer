@@ -3,8 +3,8 @@
 //
 // Aufrufe:
 //   node tools/payback-shop-ids.mjs            # Literal erzeugen (Standard)
-//   node tools/payback-shop-ids.mjs --write     # Map in alle drei Client-Dateien schreiben
-//   node tools/payback-shop-ids.mjs --check     # drei Client-Dateien vergleichen
+//   node tools/payback-shop-ids.mjs --write     # Map in chrome/content.js & userscript schreiben
+//   node tools/payback-shop-ids.mjs --check     # Quell-Dateien vergleichen (Sync nach Firefox/Android via sync:clients)
 //   node tools/payback-shop-ids.mjs --verify    # eingebettete lp-IDs gegen payback.de prüfen
 //
 // Quellen:
@@ -20,7 +20,6 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CLIENT_FILES = [
   'chrome/content.js',
   'userscript/cashback-optimizer.user.js',
-  'android/app/src/main/assets/userscript.js',
 ];
 
 const UA = {

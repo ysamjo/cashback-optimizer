@@ -7,7 +7,7 @@ const baselineRef = '24bfc70';
 const repo = '/Users/family/Developer/cashback-optimizer';
 const task = await taskSpace('Cashback Performance 2026-10-26');
 const page = task.page('p1');
-const files = ['chrome/content.js', 'userscript/cashback-optimizer.user.js', 'android/app/src/main/assets/userscript.js'];
+const files = ['chrome/content.js', 'userscript/cashback-optimizer.user.js'];
 for (const file of files) {
   const versions = {
     baseline: execFileSync('git', ['show', `${baselineRef}:${file}`], { cwd: repo, encoding: 'utf8' }),

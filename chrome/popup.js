@@ -38,9 +38,7 @@ const SHOP_REVALIDATE_MIN_AGE_MS = 30 * 60 * 1000;
 const CARD_BACKGROUND_REFRESH_AGE_MS = 60 * 60 * 1000;
 const MAX_DISPLAY_CARDS = 25;
 
-const ALLOWED_CARD_TAGS = new Set([
-  'DIV', 'SPAN', 'A', 'BR', 'B', 'STRONG', 'I', 'EM', 'SMALL', 'SUP', 'SUB', 'UL', 'OL', 'LI', 'P'
-]);
+const CardUi = globalThis.CashbackCardUi;
 
 const elements = Object.fromEntries(Object.keys(DEFAULTS).map((id) => [id, document.getElementById(id)]));
 const cashbackView = document.getElementById('cashbackView');
@@ -52,6 +50,8 @@ const cashbackCards = document.getElementById('cashbackCards');
 const cashbackFooter = document.getElementById('cashbackFooter');
 const cashbackStatusNote = document.getElementById('cashbackStatusNote');
 const openAllResults = document.getElementById('openAllResults');
+const permissionBanner = document.getElementById('permissionBanner');
+const grantHostPermission = document.getElementById('grantHostPermission');
 const status = document.getElementById('status');
 const shopSearch = document.getElementById('shopSearch');
 const clearSearch = document.getElementById('clearSearch');
@@ -68,17 +68,14 @@ let selectedSearchIndex = -1;
 let renderGeneration = 0;
 let activeEnricher = null;
 
-const NORMALIZE_SPECIAL = { 'ä': 'ae', 'ö': 'oe', 'ü': 'ue', 'ß': 'ss' };
 function normalize(value) {
-  return String(value || '').toLowerCase().replace(/[äöüß]|[^a-z0-9]/g, (ch) => NORMALIZE_SPECIAL[ch] || '');
+  return CardUi.normalize(value);
 }
 function normalizeShop(value) {
   return normalize(String(value || '').replace(/\.(de|com|eu|net|org|at|ch)$/i, ''));
 }
 function unifyTag(value) {
-  return globalThis.CashbackCardStore?.unifyTag
-    ? globalThis.CashbackCardStore.unifyTag(value)
-    : String(value || '').replace(/\s+/g, '').toUpperCase();
+  return CardUi.unifyTag(value);
 }
 function matchesDomain(host, domain) { return host === domain || host.endsWith(`.${domain}`); }
 // Prüft einen Ausschlusseintrag an der Host-/Pfadgrenze:
@@ -232,13 +229,7 @@ function showSettings(show) {
 }
 
 function formatCacheAge(ms) {
-  if (ms === null) return 'noch nicht geladen';
-  const minutes = Math.round(ms / 60000);
-  if (minutes < 1) return 'gerade geladen';
-  if (minutes < 60) return `vor ${minutes} min geladen`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 24) return `vor ${hours} h geladen`;
-  return `vor ${Math.round(hours / 24)} d geladen`;
+  return CardUi.formatCacheAge(ms, { verb: 'geladen' });
 }
 
 async function renderShopCacheInfo() {
@@ -358,123 +349,12 @@ function readSettings() {
 }
 async function openCurrentUrl() { await chrome.tabs.create({ url: currentFilterUrl }); }
 
-function extractScrollTarget(onclickValue) {
-  const match = String(onclickValue || '').match(/displayAndScroll\(\s*(['"])((?:\\.|(?!\1)[\s\S])*)\1\s*\)/);
-  if (!match) return null;
-  return match[2].replace(/\\(['"\\])/g, '$1').trim() || null;
-}
-
-function sanitizeNode(sourceNode, targetDoc) {
-  if (sourceNode.nodeType === Node.TEXT_NODE) {
-    return targetDoc.createTextNode(sourceNode.nodeValue || '');
-  }
-  if (sourceNode.nodeType !== Node.ELEMENT_NODE) return null;
-
-  const tagName = sourceNode.tagName.toUpperCase();
-  if (!ALLOWED_CARD_TAGS.has(tagName)) {
-    // Keine aktiven/gefährlichen Elemente übernehmen.
-    return null;
-  }
-
-  const el = targetDoc.createElement(tagName.toLowerCase());
-  const className = sourceNode.getAttribute('class');
-  if (className) el.className = className;
-
-  const title = sourceNode.getAttribute('title');
-  if (title) el.setAttribute('title', title);
-
-  if (tagName === 'A') {
-    const rawHref = sourceNode.getAttribute('href');
-    if (rawHref) {
-      try {
-        const parsed = new URL(rawHref, `https://${MAIN_DOMAIN}/`);
-        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-          el.href = parsed.href;
-          el.target = '_blank';
-          el.rel = 'noreferrer noopener';
-          el.referrerPolicy = 'no-referrer';
-        }
-      } catch {}
-    }
-  }
-
-  if (el.classList.contains('discountBanner')) {
-    const scrollTarget = extractScrollTarget(sourceNode.getAttribute('onclick'));
-    if (scrollTarget) {
-      el.dataset.scrollTarget = scrollTarget;
-    }
-  }
-
-  for (const child of sourceNode.childNodes) {
-    const cleanChild = sanitizeNode(child, targetDoc);
-    if (cleanChild) el.appendChild(cleanChild);
-  }
-  return el;
-}
-
 function sanitizeCardHtml(rawHtml, cardMeta) {
-  const parser = new DOMParser();
-  const doc = parser.parseFromString(rawHtml, 'text/html');
-  const root = doc.body.querySelector('.shop-area, .voucher-area');
-  if (!root) return null;
-  const cleanRoot = sanitizeNode(root, document);
-  if (!cleanRoot) return null;
-  cleanRoot.classList.add('visible');
-  if (cardMeta?.key) cleanRoot.dataset.cardKey = cardMeta.key;
-  return cleanRoot;
+  return CardUi.sanitizeCardHtml(rawHtml, cardMeta, { mainDomain: MAIN_DOMAIN });
 }
 
 function applyFolding(section) {
-  const foldThreshold = 22;
-  const visibleCount = 20;
-  const children = Array.from(section.children);
-  let currentType = null;
-  let currentGroup = [];
-
-  const foldGroup = (items) => {
-    if (items.length <= foldThreshold) return;
-    const numberMore = Math.ceil((items.length - visibleCount) / 2);
-    const moreText = `${numberMore} mehr anzeigen ▼`;
-    const lessText = 'Weniger anzeigen ▲';
-
-    const toggle = document.createElement('button');
-    toggle.type = 'button';
-    toggle.className = 'toggle-button';
-
-    const leftLine = document.createElement('div');
-    leftLine.className = 'line';
-    const label = document.createElement('span');
-    label.textContent = moreText;
-    const rightLine = document.createElement('div');
-    rightLine.className = 'line';
-    toggle.append(leftLine, label, rightLine);
-
-    let expanded = false;
-    items.forEach((el, i) => {
-      if (i >= visibleCount) el.classList.add('folded');
-    });
-
-    toggle.addEventListener('click', () => {
-      expanded = !expanded;
-      items.forEach((el, i) => {
-        if (i >= visibleCount) el.classList.toggle('folded', !expanded);
-      });
-      label.textContent = expanded ? lessText : moreText;
-    });
-
-    items[items.length - 1].insertAdjacentElement('afterend', toggle);
-  };
-
-  for (const el of children) {
-    if (el.classList.contains('type-area')) {
-      if (currentType && currentGroup.length > 0) foldGroup(currentGroup);
-      currentType = el;
-      currentGroup = [];
-    } else if (el.classList.contains('item-name') || el.classList.contains('item-value')) {
-      currentGroup.push(el);
-    }
-  }
-  if (currentType && currentGroup.length > 0) foldGroup(currentGroup);
+  return CardUi.applyFolding(section);
 }
 
 function wireCardInteractions(cardEl) {
@@ -493,58 +373,11 @@ function wireCardInteractions(cardEl) {
 }
 
 function findMatchingCardKeys(query) {
-  const trimmed = String(query || '').trim();
-  if (!trimmed) return { keys: [], totalMatches: 0 };
-
-  const unifiedQuery = unifyTag(trimmed);
-  const normQuery = normalize(trimmed);
-  const tokens = trimmed.toUpperCase().split(/\s+/).filter(Boolean);
-
-  const scoreName = (name) => {
-    const tag = unifyTag(name);
-    const norm = normalize(name);
-    if (tag === unifiedQuery || (normQuery && norm === normQuery)) return 0;
-    if (tag.startsWith(unifiedQuery) || (normQuery && norm.startsWith(normQuery))) return 1;
-    if (tokens.every((token) => tag.includes(token))) return 2;
-    if (normQuery && norm.includes(normQuery)) return 3;
-    return -1;
-  };
-
-  const shopMatches = [];
-  for (const name of cachedShopNames) {
-    const score = scoreName(name);
-    if (score >= 0) shopMatches.push({ key: `shop:${unifyTag(name)}`, kind: 'shop', name, score });
-  }
-
-  const voucherMatches = [];
-  for (const name of cachedVoucherNames) {
-    const score = scoreName(name);
-    if (score >= 0) voucherMatches.push({ key: `voucher:${unifyTag(name)}`, kind: 'voucher', name, score });
-  }
-
-  const exactVoucher = voucherMatches.some((item) => item.score === 0);
-  const exactShop = shopMatches.some((item) => item.score === 0);
-  const combined = exactVoucher && !exactShop
-    ? [...voucherMatches, ...shopMatches]
-    : [...shopMatches, ...voucherMatches];
-
-  combined.sort((a, b) => {
-    if (a.score !== b.score) return a.score - b.score;
-    if (a.kind !== b.kind) {
-      if (exactVoucher && !exactShop) return a.kind === 'voucher' ? -1 : 1;
-      return a.kind === 'shop' ? -1 : 1;
-    }
-    return a.name.localeCompare(b.name, 'de');
+  return CardUi.findMatchingCardKeys(query, {
+    shopNames: cachedShopNames,
+    voucherNames: cachedVoucherNames,
+    maxCards: MAX_DISPLAY_CARDS
   });
-
-  const seen = new Set();
-  const keys = [];
-  for (const item of combined) {
-    if (seen.has(item.key)) continue;
-    seen.add(item.key);
-    keys.push(item.key);
-  }
-  return { keys: keys.slice(0, MAX_DISPLAY_CARDS), totalMatches: keys.length };
 }
 
 const REQUIRED_HOST_ORIGINS = [
@@ -581,7 +414,9 @@ function renderEmptyCardState(title, detail, { showRetry = false, needsPermissio
     grantBtn.addEventListener('click', () => {
       chrome.permissions.request({ origins: REQUIRED_HOST_ORIGINS })
         .then((granted) => {
-          if (granted && currentDisplayedQuery) {
+          if (!granted) return;
+          permissionBanner?.classList.add('hidden');
+          if (currentDisplayedQuery) {
             displayShop(currentDisplayedQuery, { forceRefresh: true });
           }
         })
@@ -764,43 +599,11 @@ function getSearchIndex() {
 }
 
 function filterShops(query) {
-  const qNorm = normalize(query);
-  if (!qNorm) return [];
-  const items = getSearchIndex();
-  const starts = [];
-  const contains = [];
-  for (let i = 0; i < items.length; i += 1) {
-    const item = items[i];
-    if (item.norm.startsWith(qNorm)) {
-      starts.push(item);
-      if (starts.length >= 10) break;
-    } else if (contains.length < 10 && item.norm.includes(qNorm)) {
-      contains.push(item);
-    }
-  }
-  return [...starts, ...contains].slice(0, 10);
+  return CardUi.filterSearchItems(query, getSearchIndex(), { limit: 10 });
 }
 
 function appendHighlightedText(container, text, query) {
-  const cleanQ = query.trim();
-  if (!cleanQ) {
-    container.textContent = text;
-    return;
-  }
-  const lowerText = text.toLowerCase();
-  const lowerQuery = cleanQ.toLowerCase();
-  let cursor = 0;
-  let idx = lowerText.indexOf(lowerQuery, cursor);
-  while (idx !== -1) {
-    if (idx > cursor) container.appendChild(document.createTextNode(text.slice(cursor, idx)));
-    const mark = document.createElement('mark');
-    mark.className = 'search-highlight';
-    mark.textContent = text.slice(idx, idx + cleanQ.length);
-    container.appendChild(mark);
-    cursor = idx + cleanQ.length;
-    idx = lowerText.indexOf(lowerQuery, cursor);
-  }
-  if (cursor < text.length) container.appendChild(document.createTextNode(text.slice(cursor)));
+  return CardUi.appendHighlightedText(container, text, query);
 }
 
 function renderSearchResults(matches, query) {
@@ -958,11 +761,16 @@ chrome.tabs.query({ active: true, currentWindow: true }).then(([tab]) => {
 }).catch(() => {});
 
 async function loadCashback() {
-  const [settings, tabs, catalog] = await Promise.all([
+  const [settings, tabs, catalog, hasPermission] = await Promise.all([
     chrome.storage.sync.get({ ...DEFAULTS, extraExcludedDomains: [] }),
     chrome.tabs.query({ active: true, currentWindow: true }),
-    readLocalCatalog()
+    readLocalCatalog(),
+    hasOptimizerHostPermission()
   ]);
+
+  if (permissionBanner) {
+    permissionBanner.classList.toggle('hidden', hasPermission);
+  }
 
   settings.excludedDomains = [...new Set([
     ...(Array.isArray(settings.excludedDomains) ? settings.excludedDomains : DEFAULT_EXCLUDED_DOMAINS),
@@ -1034,6 +842,22 @@ async function loadCashback() {
   }
 }
 
+if (grantHostPermission) {
+  grantHostPermission.addEventListener('click', () => {
+    if (!chrome.permissions?.request) return;
+    chrome.permissions.request({ origins: REQUIRED_HOST_ORIGINS })
+      .then((granted) => {
+        if (!granted) return;
+        permissionBanner?.classList.add('hidden');
+        if (currentDisplayedQuery) {
+          displayShop(currentDisplayedQuery, { forceRefresh: true });
+        } else {
+          loadCashback();
+        }
+      })
+      .catch(() => {});
+  });
+}
 document.getElementById('settingsButton').addEventListener('click', () => showSettings(true));
 document.getElementById('backButton').addEventListener('click', () => showSettings(false));
 document.getElementById('refreshShops').addEventListener('click', async (e) => {
