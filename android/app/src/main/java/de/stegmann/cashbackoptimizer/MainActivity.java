@@ -1,5 +1,6 @@
 package de.stegmann.cashbackoptimizer;
 
+import android.Manifest;
 import android.annotation.SuppressLint;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
@@ -22,19 +23,16 @@ import android.widget.Toast;
 
 import androidx.activity.ComponentActivity;
 import androidx.activity.OnBackPressedCallback;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
-import java.io.File;
 import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -45,11 +43,14 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public final class MainActivity extends ComponentActivity {
     public static final String ACTION_QUICK_SEARCH = "de.stegmann.cashbackoptimizer.ACTION_QUICK_SEARCH";
+    public static final String ACTION_OPEN_ALERTS = "de.stegmann.cashbackoptimizer.ACTION_OPEN_ALERTS";
+    public static final String EXTRA_OPEN_SHOP = "de.stegmann.cashbackoptimizer.EXTRA_OPEN_SHOP";
 
-    private static final String MAIN_URL = "https://cashback-optimizer.de/";
     private static final String LOCAL_HOST = "appassets.androidplatform.net";
     private static final String LOCAL_APP_URL = "https://" + LOCAL_HOST + "/local/app.html";
     private static final String LOCAL_ASSET_PREFIX = "/local/";
@@ -58,11 +59,6 @@ public final class MainActivity extends ComponentActivity {
     private static final String PREFS_NAME = "cashback_optimizer_prefs";
     private static final String KEY_CACHED_SHOPS = "cached_shops_json";
     private static final String KEY_CACHED_SHOPS_TIME = "cached_shops_time";
-    private static final String KEY_CATALOG_ETAG = "catalog_html_etag";
-    private static final String KEY_CATALOG_FETCH_TIME = "catalog_html_fetch_time";
-    private static final long DISK_CACHE_FRESH_MS = 10L * 60L * 1000L;
-    private static final int MAX_CATALOG_BYTES = 10 * 1024 * 1024;
-    private static final int MIN_CATALOG_BYTES = 10 * 1024;
 
     private static final Set<String> ALLOWED_LOCAL_ASSETS = Collections.unmodifiableSet(
         new LinkedHashSet<>(Arrays.asList("app.html", "app.css", "app.js", "card-store.js", "card-ui.js", "enricher.js"))
@@ -96,17 +92,34 @@ public final class MainActivity extends ComponentActivity {
         "SNIPES", "Steam", "Tchibo", "Thalia", "TUI", "Wayfair", "Zalando"
     };
 
-    private final Object catalogLock = new Object();
     private final List<String> allShops = new ArrayList<>();
+    private final ExecutorService bgExecutor = Executors.newSingleThreadExecutor();
 
+    private ActivityResultLauncher<String> notificationPermissionLauncher;
     private WebView webView;
     private boolean appReady = false;
     private String pendingShop = null;
     private String pendingSearchQuery = null;
     private boolean pendingFocusSearch = false;
+    private boolean pendingOpenAlerts = false;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        notificationPermissionLauncher = registerForActivityResult(
+            new ActivityResultContracts.RequestPermission(),
+            granted -> {
+                CatalogCheckJobService.syncSchedule(this);
+                if (webView != null && appReady) {
+                    webView.evaluateJavascript(
+                        "window.AndroidApp && window.AndroidApp.onNotificationPermissionResult(" + granted + ");",
+                        null
+                    );
+                }
+            }
+        );
+
+        ChangeNotifier.ensureChannel(this);
+        CatalogCheckJobService.syncSchedule(this);
         loadCachedShops();
         createWebView();
 
@@ -139,6 +152,15 @@ public final class MainActivity extends ComponentActivity {
 
     private void handleIncomingIntent(Intent intent) {
         if (intent == null) return;
+        String openShop = intent.getStringExtra(EXTRA_OPEN_SHOP);
+        if (openShop != null && !openShop.trim().isEmpty()) {
+            dispatchShowShop(openShop.trim());
+            return;
+        }
+        if (ACTION_OPEN_ALERTS.equals(intent.getAction())) {
+            dispatchOpenAlerts();
+            return;
+        }
         if (ACTION_QUICK_SEARCH.equals(intent.getAction())) {
             dispatchFocusSearch("");
             return;
@@ -221,19 +243,34 @@ public final class MainActivity extends ComponentActivity {
     private void dispatchShowShop(String shopName) {
         pendingShop = shopName;
         pendingFocusSearch = false;
+        pendingOpenAlerts = false;
         pendingSearchQuery = null;
         flushPendingAction();
     }
 
     private void dispatchFocusSearch(String query) {
         pendingShop = null;
+        pendingOpenAlerts = false;
         pendingFocusSearch = true;
         pendingSearchQuery = query != null ? query : "";
         flushPendingAction();
     }
 
+    private void dispatchOpenAlerts() {
+        pendingShop = null;
+        pendingFocusSearch = false;
+        pendingSearchQuery = null;
+        pendingOpenAlerts = true;
+        flushPendingAction();
+    }
+
     private void flushPendingAction() {
         if (!appReady || webView == null) return;
+        if (pendingOpenAlerts) {
+            pendingOpenAlerts = false;
+            webView.evaluateJavascript("window.AndroidApp && window.AndroidApp.openAlerts();", null);
+            return;
+        }
         if (pendingShop != null) {
             String shop = pendingShop;
             pendingShop = null;
@@ -338,108 +375,60 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private WebResourceResponse handleCatalogRequest(boolean force) {
-        synchronized (catalogLock) {
-            File cacheFile = new File(getCacheDir(), "catalog.html");
-            SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-            long lastFetch = prefs.getLong(KEY_CATALOG_FETCH_TIME, 0L);
-            String etag = prefs.getString(KEY_CATALOG_ETAG, null);
-
-            if (!force && cacheFile.exists() && (System.currentTimeMillis() - lastFetch) < DISK_CACHE_FRESH_MS) {
-                return streamCacheFile(cacheFile, false, false);
-            }
-
-            HttpURLConnection conn = null;
-            try {
-                conn = (HttpURLConnection) new URL(MAIN_URL).openConnection();
-                conn.setRequestMethod("GET");
-                conn.setConnectTimeout(10_000);
-                conn.setReadTimeout(15_000);
-                conn.setInstanceFollowRedirects(true);
-                conn.setRequestProperty("User-Agent", "CashbackOptimizerAndroid/" + getAppVersionName());
-                if (!force && etag != null && !etag.isEmpty() && cacheFile.exists()) {
-                    conn.setRequestProperty("If-None-Match", etag);
-                }
-
-                int code = conn.getResponseCode();
-                if (code == HttpURLConnection.HTTP_NOT_MODIFIED && cacheFile.exists()) {
-                    prefs.edit().putLong(KEY_CATALOG_FETCH_TIME, System.currentTimeMillis()).apply();
-                    return streamCacheFile(cacheFile, true, false);
-                }
-
-                if (code >= 200 && code < 300) {
-                    byte[] bytes = readBounded(conn.getInputStream(), MAX_CATALOG_BYTES);
-                    String bodyCheck = bytes.length >= MIN_CATALOG_BYTES
-                        ? new String(bytes, StandardCharsets.UTF_8)
-                        : "";
-                    if (bodyCheck.contains("shop-area-header")) {
-                        File tmp = new File(getCacheDir(), "catalog.html.tmp");
-                        try (FileOutputStream out = new FileOutputStream(tmp)) {
-                            out.write(bytes);
-                        }
-                        if (!tmp.renameTo(cacheFile)) {
-                            try (FileOutputStream out = new FileOutputStream(cacheFile)) {
-                                out.write(bytes);
-                            }
-                            //noinspection ResultOfMethodCallIgnored
-                            tmp.delete();
-                        }
-                        String newEtag = conn.getHeaderField("ETag");
-                        SharedPreferences.Editor editor = prefs.edit()
-                            .putLong(KEY_CATALOG_FETCH_TIME, System.currentTimeMillis());
-                        if (newEtag != null && !newEtag.isEmpty()) {
-                            editor.putString(KEY_CATALOG_ETAG, newEtag);
-                        } else {
-                            editor.remove(KEY_CATALOG_ETAG);
-                        }
-                        editor.apply();
-                        Map<String, String> headers = new HashMap<>();
-                        headers.put("Cache-Control", "no-store");
-                        return new WebResourceResponse(
-                            "text/html",
-                            "UTF-8",
-                            200,
-                            "OK",
-                            headers,
-                            new ByteArrayInputStream(bytes)
-                        );
-                    }
-                }
-            } catch (Exception ignored) {
-                // Offline oder Netzwerkfehler -> Fallback auf vorhandenen Disk-Cache
-            } finally {
-                if (conn != null) conn.disconnect();
-            }
-
-            if (cacheFile.exists()) {
-                return streamCacheFile(cacheFile, false, true);
-            }
+        CatalogRepository.FetchResult result = CatalogRepository.fetchCatalog(this, force, true);
+        if (!result.hasContent()) {
             return textResponse(503, "Service Unavailable", "Offline");
         }
-    }
 
-    private WebResourceResponse streamCacheFile(File cacheFile, boolean notModified, boolean offline) {
+        if (result.status == CatalogRepository.Status.UPDATED
+            || (result.hasContent() && WatchStore.hasUnseededWatch(this))) {
+            final String htmlForEval = result.readHtml();
+            if (htmlForEval != null) {
+                try {
+                    bgExecutor.execute(() -> {
+                        WatchStore.evaluateHtml(MainActivity.this, htmlForEval, false, "App-Sync");
+                        pushWatchStateToUi();
+                    });
+                } catch (java.util.concurrent.RejectedExecutionException ignored) {}
+            }
+        }
+
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Cache-Control", "no-store");
+        if (result.isNotModified()) headers.put("X-Catalog-Not-Modified", "1");
+        if (result.isOffline()) headers.put("X-Catalog-Offline", "1");
+
         try {
-            Map<String, String> headers = new HashMap<>();
-            headers.put("Cache-Control", "no-store");
-            if (notModified) headers.put("X-Catalog-Not-Modified", "1");
-            if (offline) headers.put("X-Catalog-Offline", "1");
-            return new WebResourceResponse("text/html", "UTF-8", 200, "OK", headers, new FileInputStream(cacheFile));
+            InputStream stream = result.bytes != null
+                ? new ByteArrayInputStream(result.bytes)
+                : new FileInputStream(result.cacheFile);
+            return new WebResourceResponse("text/html", "UTF-8", 200, "OK", headers, stream);
         } catch (IOException e) {
             return textResponse(503, "Service Unavailable", "Cache read error");
         }
     }
 
-    private static byte[] readBounded(InputStream in, int maxBytes) throws IOException {
-        try (InputStream input = in; ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-            byte[] buf = new byte[16384];
-            int total = 0;
-            int n;
-            while ((n = input.read(buf)) != -1) {
-                total += n;
-                if (total > maxBytes) throw new IOException("Catalog exceeds size limit");
-                out.write(buf, 0, n);
+    private void pushWatchStateToUi() {
+        final String json = WatchStore.toUiJson(this);
+        runOnUiThread(() -> {
+            if (webView != null && appReady) {
+                webView.evaluateJavascript(
+                    "window.AndroidApp && window.AndroidApp.onWatchStateUpdated(" + JSONObject.quote(json) + ");",
+                    null
+                );
             }
-            return out.toByteArray();
+        });
+    }
+
+    private void requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+            && !ChangeNotifier.hasPermission(this)
+            && notificationPermissionLauncher != null) {
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed() && notificationPermissionLauncher != null) {
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS);
+                }
+            });
         }
     }
 
@@ -468,6 +457,7 @@ public final class MainActivity extends ComponentActivity {
             runOnUiThread(() -> {
                 appReady = true;
                 flushPendingAction();
+                pushWatchStateToUi();
             });
         }
 
@@ -496,8 +486,6 @@ public final class MainActivity extends ComponentActivity {
         @JavascriptInterface public void openExternalUrl(String url) {
             if (url == null) return;
             Uri uri = Uri.parse(url);
-            String scheme = uri.getScheme();
-            if (!"https".equalsIgnoreCase(scheme) && !"http".equalsIgnoreCase(scheme)) return;
             runOnUiThread(() -> openExternally(uri));
         }
 
@@ -508,6 +496,73 @@ public final class MainActivity extends ComponentActivity {
                 InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
                 if (imm != null) imm.showSoftInput(webView, InputMethodManager.SHOW_IMPLICIT);
             });
+        }
+
+        @JavascriptInterface public String getWatchStateJson() {
+            return WatchStore.toUiJson(MainActivity.this);
+        }
+
+        @JavascriptInterface public String toggleWatchShop(String shopName) {
+            WatchStore.WatchState updated = WatchStore.toggleWatchShop(MainActivity.this, shopName);
+            CatalogCheckJobService.syncSchedule(MainActivity.this);
+            return WatchStore.toUiJson(MainActivity.this, updated);
+        }
+
+        @JavascriptInterface public String updateWatchSettings(boolean enabled, int intervalHours, boolean onlyImprovements) {
+            WatchStore.WatchState updated = WatchStore.updateSettings(
+                MainActivity.this, enabled, intervalHours, onlyImprovements
+            );
+            CatalogCheckJobService.syncSchedule(MainActivity.this);
+            if (enabled) {
+                requestNotificationPermissionIfNeeded();
+            }
+            return WatchStore.toUiJson(MainActivity.this, updated);
+        }
+
+        @JavascriptInterface public void requestNotificationPermission() {
+            requestNotificationPermissionIfNeeded();
+        }
+
+        @JavascriptInterface public void checkChangesNow() {
+            try {
+                bgExecutor.execute(() -> {
+                    WatchStore.CheckOutcome outcome = CatalogCheckJobService.runCheckNow(MainActivity.this, false, true);
+                    String stateJson = WatchStore.toUiJson(MainActivity.this);
+                    JSONObject payload = new JSONObject();
+                    try {
+                        payload.put("changedShops", outcome.newEvents.size());
+                        payload.put("seededCount", outcome.seededCount);
+                        payload.put("status", outcome.status);
+                        payload.put("state", new JSONObject(stateJson));
+                    } catch (Exception ignored) {}
+                    String serialized = payload.toString();
+                    runOnUiThread(() -> {
+                        if (webView != null && appReady) {
+                            webView.evaluateJavascript(
+                                "window.AndroidApp && window.AndroidApp.onWatchCheckFinished(" + JSONObject.quote(serialized) + ");",
+                                null
+                            );
+                        }
+                    });
+                });
+            } catch (java.util.concurrent.RejectedExecutionException ignored) {}
+        }
+
+        @JavascriptInterface public String markAlertsRead() {
+            return WatchStore.toUiJson(MainActivity.this, WatchStore.markAllRead(MainActivity.this));
+        }
+
+        @JavascriptInterface public String clearAlertHistory() {
+            return WatchStore.toUiJson(MainActivity.this, WatchStore.clearHistory(MainActivity.this));
+        }
+
+        @JavascriptInterface public String sendTestNotification() {
+            boolean sent = ChangeNotifier.sendTestNotification(MainActivity.this);
+            if (!sent) {
+                requestNotificationPermissionIfNeeded();
+                return "denied";
+            }
+            return "ok";
         }
     }
 
@@ -538,15 +593,6 @@ public final class MainActivity extends ComponentActivity {
         }
     }
 
-    private String getAppVersionName() {
-        try {
-            String name = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-            return (name != null && !name.isEmpty()) ? name : "1.5";
-        } catch (Exception e) {
-            return "1.5";
-        }
-    }
-
     private void openExternally(Uri uri) {
         if (uri == null) return;
         String scheme = uri.getScheme();
@@ -559,6 +605,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     @Override protected void onDestroy() {
+        bgExecutor.shutdownNow();
         if (webView != null) {
             webView.removeJavascriptInterface("AndroidBridge");
             if (webView.getParent() instanceof FrameLayout) {

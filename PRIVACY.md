@@ -18,9 +18,7 @@ Es gibt kein Tracking, keine Analyse und keine Weitergabe an Dritte.
   Shop-Namen, Cache-Zeitpunkt, `ETag`, Revalidierungs-Sperrzeit
   (`cb_optimizer_last_revalidate`) und ggf. ein Hinweis auf eine unvollständige
   Antwort in `chrome.storage.local` gespeichert.
-- **Android-Disk-Cache:** Die App legt die abgerufene HTML-Katalogseite unter
-  `cacheDir/catalog.html` (inkl. `ETag`) ab, um offline nutzbar zu sein und
-  unveränderte Antworten per `304 Not Modified` zu überspringen.
+- **Android-Disk-Cache & Watchlist:** Die App legt die abgerufene HTML-Katalogseite unter `cacheDir/catalog.html` (inkl. `ETag`) sowie die Watchlist, Basisstände und den Änderungsverlauf lokal unter `filesDir/watch_state.json` ab, um offline nutzbar zu sein und Shop-Änderungen per `304 Not Modified` / semantischem Diff zu erkennen.
 - Über das Android-**Share-Sheet** geteilter Text (Links/Titel) wird nur im
   Speicher zur lokalen Shop-Erkennung ausgewertet und nicht übertragen.
 - Es werden keine Verlaufsdaten, keine Formulardaten, keine Cookies und keine
@@ -46,6 +44,7 @@ Es gibt kein Tracking, keine Analyse und keine Weitergabe an Dritte.
 - Host-Berechtigung für `cashback-optimizer.de`: Shop- und Gutschein-Karten von
   der Seite laden (in Firefox MV3 optional und einmalig per Klick freizugeben).
 - Android `INTERNET`: Katalogdaten von `cashback-optimizer.de` abrufen.
+- Android `POST_NOTIFICATIONS` & `RECEIVE_BOOT_COMPLETED`: Lokale Push-Benachrichtigungen bei Änderungen beobachteter Shops sowie Fortsetzen der geplanten Hintergrundprüfung nach einem Neustart.
 
 ## Kontakt
 

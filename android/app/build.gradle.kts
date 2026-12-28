@@ -7,8 +7,8 @@ android {
         applicationId = "de.stegmann.cashbackoptimizer"
         minSdk = 26
         targetSdk = 36
-        versionCode = 16
-        versionName = "1.5.7"
+        versionCode = 17
+        versionName = "1.6.0"
     }
     buildTypes {
         release {
@@ -29,4 +29,6 @@ android {
 
 dependencies {
     implementation("androidx.activity:activity:1.9.3")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

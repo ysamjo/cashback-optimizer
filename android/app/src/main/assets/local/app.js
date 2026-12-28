@@ -24,6 +24,8 @@
     enableLinkEnricher: true
   };
 
+  const alertsBtn = document.getElementById('alertsBtn');
+  const alertsBadge = document.getElementById('alertsBadge');
   const refreshBtn = document.getElementById('refreshBtn');
   const openWebBtn = document.getElementById('openWebBtn');
   const settingsBtn = document.getElementById('settingsBtn');
@@ -38,6 +40,8 @@
   const homeView = document.getElementById('homeView');
   const recentSection = document.getElementById('recentSection');
   const recentChips = document.getElementById('recentChips');
+  const watchedSection = document.getElementById('watchedSection');
+  const watchedChips = document.getElementById('watchedChips');
   const popularChips = document.getElementById('popularChips');
   const voucherChips = document.getElementById('voucherChips');
   const homeCacheMeta = document.getElementById('homeCacheMeta');
@@ -46,9 +50,24 @@
   const cashbackFooter = document.getElementById('cashbackFooter');
   const cashbackStatusNote = document.getElementById('cashbackStatusNote');
   const openAllResults = document.getElementById('openAllResults');
+  const alertsView = document.getElementById('alertsView');
+  const alertsBackBtn = document.getElementById('alertsBackBtn');
+  const alertsCheckNowBtn = document.getElementById('alertsCheckNowBtn');
+  const alertsPermissionBanner = document.getElementById('alertsPermissionBanner');
+  const alertsGrantPermBtn = document.getElementById('alertsGrantPermBtn');
+  const alertsStatusLine = document.getElementById('alertsStatusLine');
+  const alertsClearBtn = document.getElementById('alertsClearBtn');
+  const alertsList = document.getElementById('alertsList');
+  const watchlistManage = document.getElementById('watchlistManage');
   const settingsView = document.getElementById('settingsView');
   const cbPrefixInput = document.getElementById('cbPrefix');
   const enableLinkEnricherInput = document.getElementById('enableLinkEnricher');
+  const alertsEnabledInput = document.getElementById('alertsEnabled');
+  const alertsIntervalSelect = document.getElementById('alertsInterval');
+  const alertsOnlyImprovementsInput = document.getElementById('alertsOnlyImprovements');
+  const settingsCheckNowBtn = document.getElementById('settingsCheckNowBtn');
+  const settingsTestPushBtn = document.getElementById('settingsTestPushBtn');
+  const alertsSettingsHint = document.getElementById('alertsSettingsHint');
   const settingsCacheInfo = document.getElementById('settingsCacheInfo');
   const settingsRefreshBtn = document.getElementById('settingsRefreshBtn');
   const openFullSiteBtn = document.getElementById('openFullSiteBtn');
@@ -91,6 +110,17 @@
   let syncPromise = null;
   let syncPromiseForced = false;
   let searchIndexCache = { shops: null, vouchers: null, items: [] };
+  let watchState = {
+    alertsEnabled: true,
+    intervalHours: 3,
+    onlyImprovements: false,
+    lastCheckTime: 0,
+    lastCheckStatus: 'Noch nicht geprüft',
+    unreadCount: 0,
+    notificationPermissionGranted: true,
+    watchlist: [],
+    history: []
+  };
 
   function openExternal(url) {
     if (globalThis.AndroidBridge?.openExternalUrl) {
@@ -160,16 +190,228 @@
     }
   }
 
+  function parseWatchStateJson(raw) {
+    if (!raw) return null;
+    try {
+      const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function isShopWatched(shopName) {
+    const tag = unifyTag(shopName);
+    if (!tag) return false;
+    return (watchState.watchlist || []).some((name) => unifyTag(name) === tag);
+  }
+
+  function formatEventTime(ts) {
+    if (!ts) return '';
+    try {
+      return new Date(ts).toLocaleString('de-DE', {
+        day: '2-digit',
+        month: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit'
+      });
+    } catch {
+      return '';
+    }
+  }
+
+  function updateCardWatchButtons() {
+    cashbackCards.querySelectorAll('.card-watch-btn').forEach((btn) => {
+      const shopName = btn.dataset.shopName || '';
+      const watched = isShopWatched(shopName);
+      btn.classList.toggle('active', watched);
+      btn.textContent = watched ? '🔔' : '☆';
+      btn.setAttribute('aria-pressed', watched ? 'true' : 'false');
+      btn.title = watched ? 'Nicht mehr beobachten' : 'Änderungen beobachten';
+    });
+  }
+
+  function renderWatchUi() {
+    const unread = Number(watchState.unreadCount || 0);
+    if (alertsBadge) {
+      alertsBadge.textContent = unread > 99 ? '99+' : String(unread);
+      alertsBadge.classList.toggle('hidden', unread <= 0);
+    }
+
+    const watchlist = Array.isArray(watchState.watchlist) ? watchState.watchlist : [];
+    if (watchedChips && watchedSection) {
+      watchedChips.textContent = '';
+      for (const shop of watchlist) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'chip chip-watched';
+        btn.dataset.shop = shop;
+        btn.textContent = shop;
+        watchedChips.appendChild(btn);
+      }
+      watchedSection.classList.toggle('hidden', watchlist.length === 0);
+    }
+
+    if (alertsPermissionBanner) {
+      const showPerm = Boolean(watchState.alertsEnabled && !watchState.notificationPermissionGranted);
+      alertsPermissionBanner.classList.toggle('hidden', !showPerm);
+    }
+
+    if (alertsStatusLine) {
+      const lastStr = watchState.lastCheckTime
+        ? `Zuletzt: ${formatEventTime(watchState.lastCheckTime)} (${watchState.lastCheckStatus || 'OK'})`
+        : (watchState.lastCheckStatus || 'Noch nicht geprüft');
+      alertsStatusLine.textContent = `${watchlist.length} beobachtet · Alle ${watchState.intervalHours || 3} Std. · ${lastStr}`;
+    }
+
+    if (alertsList) {
+      alertsList.textContent = '';
+      const history = Array.isArray(watchState.history) ? watchState.history : [];
+      if (history.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'alerts-empty';
+        empty.textContent = 'Noch keine Änderungen erkannt. Neue Änderungen erscheinen hier und als Push-Benachrichtigung.';
+        alertsList.appendChild(empty);
+      } else {
+        for (const event of history) {
+          const card = document.createElement('div');
+          card.className = 'alert-card';
+          card.addEventListener('click', () => {
+            showAlerts(false);
+            displayShop(event.shopName);
+          });
+
+          const head = document.createElement('div');
+          head.className = 'alert-card-head';
+          const title = document.createElement('span');
+          title.textContent = event.shopName;
+          const time = document.createElement('span');
+          time.className = 'alert-card-time';
+          time.textContent = formatEventTime(event.timestamp);
+          head.append(title, time);
+
+          const lines = document.createElement('div');
+          lines.className = 'alert-card-lines';
+          for (const item of (event.items || [])) {
+            const line = document.createElement('div');
+            line.className = `alert-line-${item.kind || 'CHANGED'}`;
+            line.textContent = item.line || `${item.provider}: ${item.oldRate} → ${item.newRate}`;
+            lines.appendChild(line);
+          }
+
+          card.append(head, lines);
+          alertsList.appendChild(card);
+        }
+      }
+    }
+
+    if (watchlistManage) {
+      watchlistManage.textContent = '';
+      if (watchlist.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'alerts-empty';
+        empty.textContent = 'Keine Shops auf der Watchlist.';
+        watchlistManage.appendChild(empty);
+      } else {
+        for (const shop of watchlist) {
+          const chip = document.createElement('button');
+          chip.type = 'button';
+          chip.className = 'chip chip-remove';
+          chip.append(document.createTextNode(shop + ' '));
+          const x = document.createElement('span');
+          x.textContent = '×';
+          chip.appendChild(x);
+          chip.addEventListener('click', () => {
+            toggleWatch(shop);
+          });
+          watchlistManage.appendChild(chip);
+        }
+      }
+    }
+
+    updateCardWatchButtons();
+  }
+
+  function applyWatchState(rawOrObj) {
+    const parsed = parseWatchStateJson(rawOrObj);
+    if (parsed) {
+      watchState = { ...watchState, ...parsed };
+      renderWatchUi();
+    }
+  }
+
+  function loadWatchStateFromBridge() {
+    if (globalThis.AndroidBridge?.getWatchStateJson) {
+      applyWatchState(globalThis.AndroidBridge.getWatchStateJson());
+    } else {
+      renderWatchUi();
+    }
+  }
+
+  function toggleWatch(shopName) {
+    if (globalThis.AndroidBridge?.toggleWatchShop) {
+      applyWatchState(globalThis.AndroidBridge.toggleWatchShop(shopName));
+    }
+  }
+
+  function attachShopWatchButton(cardEl, cardMeta) {
+    if (cardMeta?.kind !== 'shop') return;
+    const header = cardEl.querySelector('.shop-area-header');
+    if (!header || header.querySelector('.card-watch-btn')) return;
+    const shopName = cardMeta.name || '';
+    if (!shopName) return;
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'card-watch-btn';
+    btn.dataset.shopName = shopName;
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleWatch(shopName);
+    });
+    const closeBtn = header.querySelector('.card-close-btn');
+    if (closeBtn) header.insertBefore(btn, closeBtn);
+    else header.appendChild(btn);
+    updateCardWatchButtons();
+  }
+
+  function showAlerts(open) {
+    alertsView.classList.toggle('hidden', !open);
+    if (open) {
+      settingsView.classList.add('hidden');
+      mainView.classList.add('hidden');
+      searchBar.classList.add('hidden');
+      hideSearchResults();
+      if (globalThis.AndroidBridge?.markAlertsRead) {
+        applyWatchState(globalThis.AndroidBridge.markAlertsRead());
+      } else {
+        renderWatchUi();
+      }
+    } else if (settingsView.classList.contains('hidden')) {
+      mainView.classList.remove('hidden');
+      searchBar.classList.remove('hidden');
+    }
+  }
+
   function showSettings(open) {
     settingsView.classList.toggle('hidden', !open);
-    mainView.classList.toggle('hidden', open);
-    searchBar.classList.toggle('hidden', open);
     if (open) {
+      alertsView.classList.add('hidden');
+      mainView.classList.add('hidden');
+      searchBar.classList.add('hidden');
       hideSearchResults();
       cbPrefixInput.value = settings.cbPrefix || '';
       enableLinkEnricherInput.checked = Boolean(settings.enableLinkEnricher);
+      if (alertsEnabledInput) alertsEnabledInput.checked = Boolean(watchState.alertsEnabled);
+      if (alertsIntervalSelect) alertsIntervalSelect.value = String(watchState.intervalHours || 3);
+      if (alertsOnlyImprovementsInput) alertsOnlyImprovementsInput.checked = Boolean(watchState.onlyImprovements);
+      if (alertsSettingsHint) alertsSettingsHint.textContent = watchState.lastCheckStatus || '';
       settingsStatus.textContent = '';
       updateCacheLabels();
+    } else if (alertsView.classList.contains('hidden')) {
+      mainView.classList.remove('hidden');
+      searchBar.classList.remove('hidden');
     }
   }
 
@@ -261,6 +503,7 @@
       applyFolding(el);
       cashbackCards.appendChild(el);
       wireCardInteractions(el);
+      attachShopWatchButton(el, card);
     }
     cashbackCards.scrollTop = 0;
 
@@ -298,6 +541,7 @@
         applyFolding(el);
         cashbackCards.appendChild(el);
         wireCardInteractions(el);
+        attachShopWatchButton(el, card);
         const header = el.querySelector('.voucher-area-header, .shop-area-header');
         if (header) {
           const closeBtn = document.createElement('button');
@@ -576,10 +820,49 @@
     }
   });
 
-  for (const container of [recentChips, popularChips, voucherChips]) {
+  for (const container of [recentChips, watchedChips, popularChips, voucherChips]) {
+    if (!container) continue;
     container.addEventListener('click', (e) => {
       const chip = e.target.closest('.chip');
       if (chip?.dataset?.shop) displayShop(chip.dataset.shop);
+    });
+  }
+
+  function triggerManualChangeCheck() {
+    if (!globalThis.AndroidBridge?.checkChangesNow) return;
+    if (alertsCheckNowBtn) {
+      alertsCheckNowBtn.disabled = true;
+      alertsCheckNowBtn.textContent = 'Prüft …';
+    }
+    if (settingsCheckNowBtn) settingsCheckNowBtn.disabled = true;
+    if (alertsSettingsHint) alertsSettingsHint.textContent = 'Prüfe Änderungen …';
+    globalThis.AndroidBridge.checkChangesNow();
+  }
+
+  if (alertsBtn) alertsBtn.addEventListener('click', () => showAlerts(alertsView.classList.contains('hidden')));
+  if (alertsBackBtn) alertsBackBtn.addEventListener('click', () => showAlerts(false));
+  if (alertsCheckNowBtn) alertsCheckNowBtn.addEventListener('click', triggerManualChangeCheck);
+  if (settingsCheckNowBtn) settingsCheckNowBtn.addEventListener('click', triggerManualChangeCheck);
+  if (alertsGrantPermBtn) {
+    alertsGrantPermBtn.addEventListener('click', () => {
+      globalThis.AndroidBridge?.requestNotificationPermission?.();
+    });
+  }
+  if (alertsClearBtn) {
+    alertsClearBtn.addEventListener('click', () => {
+      if (globalThis.AndroidBridge?.clearAlertHistory) {
+        applyWatchState(globalThis.AndroidBridge.clearAlertHistory());
+      }
+    });
+  }
+  if (settingsTestPushBtn) {
+    settingsTestPushBtn.addEventListener('click', () => {
+      const res = globalThis.AndroidBridge?.sendTestNotification?.();
+      if (alertsSettingsHint) {
+        alertsSettingsHint.textContent = res === 'ok'
+          ? 'Test-Benachrichtigung gesendet.'
+          : 'Bitte Push-Berechtigung erlauben.';
+      }
     });
   }
 
@@ -614,6 +897,13 @@
     };
     writeJson(STORAGE_KEYS.settings, settings);
     rebuildEnricher();
+    if (globalThis.AndroidBridge?.updateWatchSettings && alertsEnabledInput && alertsIntervalSelect && alertsOnlyImprovementsInput) {
+      applyWatchState(globalThis.AndroidBridge.updateWatchSettings(
+        alertsEnabledInput.checked,
+        Number(alertsIntervalSelect.value) || 3,
+        alertsOnlyImprovementsInput.checked
+      ));
+    }
     settingsStatus.textContent = 'Gespeichert.';
     if (currentQuery) {
       displayShop(currentQuery, { recordRecent: false });
@@ -622,9 +912,41 @@
 
   globalThis.AndroidApp = {
     showShop(shopName) {
+      showAlerts(false);
       displayShop(shopName);
     },
+    openAlerts() {
+      showAlerts(true);
+    },
+    onWatchStateUpdated(json) {
+      applyWatchState(json);
+    },
+    onNotificationPermissionResult(granted) {
+      watchState.notificationPermissionGranted = Boolean(granted);
+      renderWatchUi();
+    },
+    onWatchCheckFinished(payloadJson) {
+      if (alertsCheckNowBtn) {
+        alertsCheckNowBtn.disabled = false;
+        alertsCheckNowBtn.textContent = 'Prüfen';
+      }
+      if (settingsCheckNowBtn) settingsCheckNowBtn.disabled = false;
+      const payload = parseWatchStateJson(payloadJson);
+      if (payload?.state) {
+        applyWatchState(payload.state);
+      }
+      if (alertsSettingsHint) {
+        const changed = Number(payload?.changedShops || 0);
+        const seeded = Number(payload?.seededCount || 0);
+        alertsSettingsHint.textContent = changed > 0
+          ? `${changed} Shop(s) mit Änderungen gefunden.`
+          : seeded > 0
+            ? `${seeded} Basisstände gespeichert.`
+            : (payload?.status || 'Keine Änderungen.');
+      }
+    },
     focusSearch(prefill = '') {
+      showAlerts(false);
       showSettings(false);
       if (prefill) {
         shopSearch.value = prefill;
@@ -640,6 +962,10 @@
       }
     },
     handleBack() {
+      if (!alertsView.classList.contains('hidden')) {
+        showAlerts(false);
+        return true;
+      }
       if (!settingsView.classList.contains('hidden')) {
         showSettings(false);
         return true;
@@ -664,6 +990,7 @@
   async function initApp() {
     rebuildEnricher();
     renderRecentChips();
+    loadWatchStateFromBridge();
     updateCacheLabels();
 
     if (globalThis.AndroidBridge?.onAppReady) {
