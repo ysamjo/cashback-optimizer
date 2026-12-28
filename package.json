@@ -1,14 +1,16 @@
 {
   "name": "cashback-optimizer",
-  "version": "1.5.5",
+  "version": "1.5.6",
   "private": true,
-  "description": "Cashback-Optimizer Suite: Chrome-Erweiterung, Userscript und Android-App",
+  "description": "Cashback-Optimizer Suite: Chrome-/Firefox-Erweiterung, Userscript und Android-App",
   "scripts": {
-    "verify": "npm run check:versions && npm run check:mcc && npm run check:payback && npm run check:exclusion",
+    "verify": "npm run check:versions && npm run check:mcc && npm run check:payback && npm run check:exclusion && npm run check:clients",
     "check:versions": "node tools/verify-versions.mjs",
     "check:mcc": "node tools/mcc-map.mjs --check",
     "check:payback": "node tools/payback-shop-ids.mjs --check",
     "check:exclusion": "node tools/verify-exclusion.mjs",
+    "check:clients": "node tools/sync-clients.mjs --check",
+    "sync:clients": "node tools/sync-clients.mjs --write",
     "generate:mcc": "node tools/mcc-map.mjs --write",
     "generate:payback": "node tools/payback-shop-ids.mjs --write"
   }

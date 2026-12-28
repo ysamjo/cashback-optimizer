@@ -1057,8 +1057,12 @@
     return { enrich, enrichContainer };
   }
 
-  // Im Popup-Kontext nur die Enricher-Fabrik synchron exportieren, ohne Content-Script zu starten.
-  if (location.protocol === 'chrome-extension:') {
+  // Im Popup-/Android-App-Kontext nur die Enricher-Fabrik synchron exportieren, ohne Content-Script zu starten.
+  if (
+    location.protocol === 'chrome-extension:'
+    || location.protocol === 'moz-extension:'
+    || location.hostname === 'appassets.androidplatform.net'
+  ) {
     globalThis.__cashbackOptimizerEnricher = { createEnricher };
     return;
   }

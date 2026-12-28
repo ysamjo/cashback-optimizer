@@ -547,7 +547,21 @@ function findMatchingCardKeys(query) {
   return { keys: keys.slice(0, MAX_DISPLAY_CARDS), totalMatches: keys.length };
 }
 
-function renderEmptyCardState(title, detail, { showRetry = false } = {}) {
+const REQUIRED_HOST_ORIGINS = [
+  `https://${MAIN_DOMAIN}/*`,
+  `https://*.${MAIN_DOMAIN}/*`
+];
+
+async function hasOptimizerHostPermission() {
+  if (!chrome.permissions?.contains) return true;
+  try {
+    return await chrome.permissions.contains({ origins: REQUIRED_HOST_ORIGINS });
+  } catch {
+    return true;
+  }
+}
+
+function renderEmptyCardState(title, detail, { showRetry = false, needsPermission = false } = {}) {
   cashbackCards.textContent = '';
   const box = document.createElement('div');
   box.className = 'cards-empty';
@@ -560,7 +574,21 @@ function renderEmptyCardState(title, detail, { showRetry = false } = {}) {
   const actions = document.createElement('div');
   actions.className = 'cards-empty-actions';
 
-  if (showRetry) {
+  if (needsPermission && chrome.permissions?.request) {
+    const grantBtn = document.createElement('button');
+    grantBtn.type = 'button';
+    grantBtn.textContent = 'Zugriff erlauben';
+    grantBtn.addEventListener('click', () => {
+      chrome.permissions.request({ origins: REQUIRED_HOST_ORIGINS })
+        .then((granted) => {
+          if (granted && currentDisplayedQuery) {
+            displayShop(currentDisplayedQuery, { forceRefresh: true });
+          }
+        })
+        .catch(() => {});
+    });
+    actions.appendChild(grantBtn);
+  } else if (showRetry) {
     const retryBtn = document.createElement('button');
     retryBtn.type = 'button';
     retryBtn.textContent = 'Erneut versuchen';
@@ -689,12 +717,22 @@ async function displayShop(shopName, { immediate = false, forceRefresh = false }
   }
 
   if (!cards || cards.length === 0) {
+    const hasPermission = await hasOptimizerHostPermission();
+    if (generation !== renderGeneration) return;
     showMainSubView(cashbackPanel, { immediate });
-    renderEmptyCardState(
-      `Kein Eintrag für „${shopName}“ gefunden.`,
-      'Die Shop-Liste konnte nicht geladen werden oder enthält keinen passenden Eintrag.',
-      { showRetry: true }
-    );
+    if (!hasPermission) {
+      renderEmptyCardState(
+        'Zugriff auf cashback-optimizer.de fehlt.',
+        'In Firefox müssen Host-Berechtigungen für Manifest-V3-Erweiterungen einmalig bestätigt werden.',
+        { needsPermission: true }
+      );
+    } else {
+      renderEmptyCardState(
+        `Kein Eintrag für „${shopName}“ gefunden.`,
+        'Die Shop-Liste konnte nicht geladen werden oder enthält keinen passenden Eintrag.',
+        { showRetry: true }
+      );
+    }
     return;
   }
 
