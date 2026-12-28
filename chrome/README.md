@@ -1,4 +1,4 @@
-# Cashback-Optimizer Suite 1.5.7
+# Cashback-Optimizer Suite 1.6.0
 
 Chrome öffnen: `chrome://extensions` → Entwicklermodus → **Entpackte Erweiterung laden** → diesen Ordner auswählen.
 
@@ -13,6 +13,8 @@ Unter **Shop-Liste** in den Einstellungen stehen die Anzahl der geladenen Shops 
 Unter **Anzeige** kann alternativ das bisherige Popup unten rechts auf der Webseite aktiviert werden.
 
 Das bisherige Tampermonkey-Script deaktivieren, damit die Funktionen nicht doppelt ausgeführt werden. Nach Einstellungsänderungen offene Shopseiten neu laden.
+
+Version 1.6.0: Android-App enthält jetzt eine integrierte Änderungs-Erkennung (`JobScheduler`, `ETag`/`304`, semantischer Raten-Diff ohne Tooltip-/Hinweise-Rauschen) mit Watchlist (11 vorbefüllte Shops), Änderungsverlauf, Glocke auf Shop-Karten, konfigurierbarem Intervall, „Nur Verbesserungen“-Filter und direkten Push-Benachrichtigungen.
 
 Version 1.5.7: Gemeinsames `card-ui.js`-Modul (entfernt ~400 Zeilen Duplikate zwischen Browser-Popup und Android-App), persistente Revalidierungs-Sperrzeit und `ETag`/`304`-Caching im Service Worker, direkter Firefox-Berechtigungs-Banner beim Erststart, `node --test`-Unit-Tests, Android-Build in CI, Release-Packaging (`npm run package`), aktualisierte `PRIVACY.md` sowie Entfernung toter Android-Altlasten (`userscript.js` u. a.).
 

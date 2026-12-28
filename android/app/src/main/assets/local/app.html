@@ -13,6 +13,7 @@
       <span class="brand-title">Cashback Optimizer</span>
     </div>
     <div class="header-actions">
+      <button id="alertsBtn" class="icon-button alerts-button" type="button" title="Änderungen &amp; Watchlist" aria-label="Änderungen">🔔<span id="alertsBadge" class="alerts-badge hidden"></span></button>
       <button id="refreshBtn" class="icon-button" type="button" title="Aktualisieren" aria-label="Aktualisieren">↻</button>
       <button id="openWebBtn" class="icon-button hidden" type="button" title="Auf cashback-optimizer.de öffnen" aria-label="Auf Website öffnen">↗</button>
       <button id="settingsBtn" class="icon-button" type="button" title="Einstellungen" aria-label="Einstellungen">⚙</button>
@@ -38,6 +39,11 @@
       <section id="recentSection" class="chip-section hidden">
         <div class="section-label">Zuletzt gesucht</div>
         <div id="recentChips" class="chip-grid"></div>
+      </section>
+
+      <section id="watchedSection" class="chip-section hidden">
+        <div class="section-label">Beobachtet (Push aktiv)</div>
+        <div id="watchedChips" class="chip-grid"></div>
       </section>
 
       <section class="chip-section">
@@ -82,6 +88,33 @@
     </div>
   </main>
 
+  <section id="alertsView" class="alerts-scroll hidden">
+    <div class="alerts-header-row">
+      <button id="alertsBackBtn" class="icon-button alerts-back-btn" type="button" aria-label="Zurück">←</button>
+      <strong>Änderungen &amp; Watchlist</strong>
+      <button id="alertsCheckNowBtn" type="button" class="secondary-btn small-btn">Prüfen</button>
+    </div>
+
+    <div id="alertsPermissionBanner" class="permission-warn hidden">
+      <span>Push-Benachrichtigungen sind noch nicht erlaubt.</span>
+      <button id="alertsGrantPermBtn" type="button" class="primary-btn small-btn">Erlauben</button>
+    </div>
+
+    <div id="alertsStatusLine" class="alerts-status">Status wird geladen …</div>
+
+    <div class="alerts-section-head">
+      <span class="alerts-section-title">Letzte Änderungen</span>
+      <button id="alertsClearBtn" type="button" class="link-button">Verlauf leeren</button>
+    </div>
+    <div id="alertsList" class="alerts-list"></div>
+
+    <div class="alerts-section-head">
+      <span class="alerts-section-title">Beobachtete Shops</span>
+    </div>
+    <div id="watchlistManage" class="chip-grid watchlist-manage"></div>
+    <p class="alerts-hint">Auf einer Shop-Karte oben rechts <strong>☆</strong> antippen, um weitere Shops zu beobachten.</p>
+  </section>
+
   <section id="settingsView" class="settings-scroll hidden">
     <div class="settings-title">
       <button id="backBtn" class="icon-button" type="button" aria-label="Zurück">←</button>
@@ -96,6 +129,32 @@
       <span><strong>Links anreichern</strong><small>Direktlinks, PAYBACK-Shops &amp; MCC-Hinweis anzeigen</small></span>
       <input id="enableLinkEnricher" type="checkbox">
     </label>
+
+    <div class="settings-divider">Änderungs-Benachrichtigungen</div>
+    <label class="toggle">
+      <span><strong>Push bei Shop-Änderungen</strong><small>Prüft beobachtete Shops regelmäßig im Hintergrund</small></span>
+      <input id="alertsEnabled" type="checkbox">
+    </label>
+    <label class="field">
+      <span>Prüfintervall</span>
+      <select id="alertsInterval">
+        <option value="1">Alle 1 Stunde</option>
+        <option value="3">Alle 3 Stunden</option>
+        <option value="6">Alle 6 Stunden</option>
+        <option value="12">Alle 12 Stunden</option>
+        <option value="24">Alle 24 Stunden</option>
+      </select>
+    </label>
+    <label class="toggle">
+      <span><strong>Nur Verbesserungen melden</strong><small>Nur höhere Raten &amp; neue Anbieter pushen</small></span>
+      <input id="alertsOnlyImprovements" type="checkbox">
+    </label>
+    <div class="actions">
+      <button id="settingsCheckNowBtn" type="button" class="secondary-btn">Jetzt prüfen</button>
+      <button id="settingsTestPushBtn" type="button" class="secondary-btn">Test-Push</button>
+    </div>
+    <small id="alertsSettingsHint" class="alerts-settings-hint"></small>
+
     <div class="field">
       <span>Lokaler Cache</span>
       <div class="cache-row">
