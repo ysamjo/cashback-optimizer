@@ -1,4 +1,4 @@
-# Cashback-Optimizer Suite 1.6.0
+# Cashback-Optimizer Suite 1.6.1
 
 Chrome öffnen: `chrome://extensions` → Entwicklermodus → **Entpackte Erweiterung laden** → diesen Ordner auswählen.
 

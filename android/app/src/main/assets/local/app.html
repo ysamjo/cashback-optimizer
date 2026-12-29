@@ -149,6 +149,17 @@
       <span><strong>Nur Verbesserungen melden</strong><small>Nur höhere Raten &amp; neue Anbieter pushen</small></span>
       <input id="alertsOnlyImprovements" type="checkbox">
     </label>
+    <div class="field settings-watch-field">
+      <span class="settings-watch-label">Überwachte Shops (<span id="settingsWatchCount">0</span>)</span>
+      <div id="settingsWatchlist" class="chip-grid settings-watchlist" aria-live="polite"></div>
+      <div class="settings-watch-search-wrap">
+        <span class="settings-watch-search-icon" aria-hidden="true">🔍</span>
+        <input id="settingsWatchSearch" type="search" placeholder="Shop hinzufügen oder abwählen …" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" aria-label="Shop zur Überwachung suchen" aria-controls="settingsWatchResults">
+        <button id="settingsWatchClear" class="settings-watch-clear hidden" type="button" aria-label="Shop-Suche leeren">×</button>
+      </div>
+      <div id="settingsWatchResults" class="settings-watch-results hidden" role="listbox" aria-multiselectable="true" aria-label="Verfügbare Shops"></div>
+      <small>Tippe auf einen Shop zum Überwachen oder auf × zum Entfernen. Änderungen werden sofort gespeichert.</small>
+    </div>
     <div class="actions">
       <button id="settingsCheckNowBtn" type="button" class="secondary-btn">Jetzt prüfen</button>
       <button id="settingsTestPushBtn" type="button" class="secondary-btn">Test-Push</button>

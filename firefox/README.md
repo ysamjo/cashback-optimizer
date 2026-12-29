@@ -1,4 +1,4 @@
-# Cashback-Optimizer Suite 1.6.0 (Firefox)
+# Cashback-Optimizer Suite 1.6.1 (Firefox)
 
 Abgeleitet aus [chrome/](../chrome/) via `npm run sync:clients`. Keine manuelle Bearbeitung in diesem Ordner – Änderungen immer in `chrome/` vornehmen und anschließend `npm run sync:clients` ausführen.
 
@@ -14,7 +14,7 @@ Firefox lädt unsignierte Erweiterungen dauerhaft nur nach Signierung über AMO 
 
 ```bash
 npm run package
-# erzeugt releases/cashback-optimizer-firefox-1.6.0.xpi
+# erzeugt releases/cashback-optimizer-firefox-1.6.1.xpi
 # alternativ mit Mozilla-Tooling:
 npx web-ext build --source-dir firefox --artifacts-dir releases
 ```
