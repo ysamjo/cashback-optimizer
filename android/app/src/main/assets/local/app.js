@@ -65,6 +65,11 @@
   const alertsEnabledInput = document.getElementById('alertsEnabled');
   const alertsIntervalSelect = document.getElementById('alertsInterval');
   const alertsOnlyImprovementsInput = document.getElementById('alertsOnlyImprovements');
+  const settingsWatchCount = document.getElementById('settingsWatchCount');
+  const settingsWatchlist = document.getElementById('settingsWatchlist');
+  const settingsWatchSearch = document.getElementById('settingsWatchSearch');
+  const settingsWatchClear = document.getElementById('settingsWatchClear');
+  const settingsWatchResults = document.getElementById('settingsWatchResults');
   const settingsCheckNowBtn = document.getElementById('settingsCheckNowBtn');
   const settingsTestPushBtn = document.getElementById('settingsTestPushBtn');
   const alertsSettingsHint = document.getElementById('alertsSettingsHint');
@@ -110,6 +115,8 @@
   let syncPromise = null;
   let syncPromiseForced = false;
   let searchIndexCache = { shops: null, vouchers: null, items: [] };
+  let shopOnlyIndexCache = { shops: null, items: [] };
+  let lastSettingsWatchQuery = '';
   let watchState = {
     alertsEnabled: true,
     intervalHours: 3,
@@ -330,6 +337,115 @@
     }
 
     updateCardWatchButtons();
+    renderSettingsWatchPicker();
+  }
+
+  function getShopOnlySearchIndex() {
+    if (shopOnlyIndexCache.shops !== cachedShopNames) {
+      const seen = new Set();
+      const items = [];
+      for (const name of cachedShopNames) {
+        const tag = unifyTag(name);
+        if (!tag || seen.has(tag)) continue;
+        seen.add(tag);
+        items.push({ name, kind: 'shop', norm: normalize(name) });
+      }
+      shopOnlyIndexCache = { shops: cachedShopNames, items };
+    }
+    return shopOnlyIndexCache.items;
+  }
+
+  function renderSettingsWatchResults() {
+    if (!settingsWatchSearch || !settingsWatchResults) return;
+    const query = settingsWatchSearch.value.trim();
+    const queryChanged = query !== lastSettingsWatchQuery;
+    const prevScrollTop = queryChanged ? 0 : settingsWatchResults.scrollTop;
+    lastSettingsWatchQuery = query;
+    if (settingsWatchClear) settingsWatchClear.classList.toggle('hidden', !query);
+    if (!query) {
+      settingsWatchResults.classList.add('hidden');
+      settingsWatchResults.textContent = '';
+      settingsWatchResults.scrollTop = 0;
+      return;
+    }
+
+    settingsWatchResults.textContent = '';
+    if (cachedShopNames.length === 0) {
+      const loading = document.createElement('div');
+      loading.className = 'settings-watch-empty-row';
+      loading.textContent = 'Shop-Liste wird noch geladen …';
+      settingsWatchResults.appendChild(loading);
+      settingsWatchResults.classList.remove('hidden');
+      return;
+    }
+
+    const matches = CardUi.filterSearchItems(query, getShopOnlySearchIndex(), { limit: 30 });
+    if (matches.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'settings-watch-empty-row';
+      empty.textContent = 'Kein passender Shop gefunden.';
+      settingsWatchResults.appendChild(empty);
+      settingsWatchResults.classList.remove('hidden');
+      return;
+    }
+
+    for (const item of matches) {
+      const watched = isShopWatched(item.name);
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = watched ? 'settings-watch-row is-watched' : 'settings-watch-row';
+      row.setAttribute('role', 'option');
+      row.setAttribute('aria-selected', watched ? 'true' : 'false');
+
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'settings-watch-name';
+      appendHighlightedText(nameSpan, item.name, query);
+
+      const pill = document.createElement('span');
+      pill.className = 'settings-watch-pill';
+      pill.textContent = watched ? '✓ Überwacht' : '+ Überwachen';
+
+      row.append(nameSpan, pill);
+      row.addEventListener('click', () => {
+        toggleWatch(item.name);
+      });
+      settingsWatchResults.appendChild(row);
+    }
+    settingsWatchResults.classList.remove('hidden');
+    settingsWatchResults.scrollTop = prevScrollTop;
+  }
+
+  function renderSettingsWatchPicker() {
+    const watchlist = Array.isArray(watchState.watchlist) ? watchState.watchlist : [];
+    if (settingsWatchCount) {
+      settingsWatchCount.textContent = String(watchlist.length);
+    }
+    if (settingsWatchlist) {
+      settingsWatchlist.textContent = '';
+      if (watchlist.length === 0) {
+        const empty = document.createElement('span');
+        empty.className = 'settings-watch-empty';
+        empty.textContent = 'Keine Shops ausgewählt.';
+        settingsWatchlist.appendChild(empty);
+      } else {
+        for (const shop of watchlist) {
+          const chip = document.createElement('button');
+          chip.type = 'button';
+          chip.className = 'chip chip-remove';
+          chip.setAttribute('aria-label', `${shop} entfernen`);
+          chip.append(document.createTextNode(shop + ' '));
+          const x = document.createElement('span');
+          x.setAttribute('aria-hidden', 'true');
+          x.textContent = '×';
+          chip.appendChild(x);
+          chip.addEventListener('click', () => {
+            toggleWatch(shop);
+          });
+          settingsWatchlist.appendChild(chip);
+        }
+      }
+    }
+    renderSettingsWatchResults();
   }
 
   function applyWatchState(rawOrObj) {
@@ -407,6 +523,8 @@
       if (alertsIntervalSelect) alertsIntervalSelect.value = String(watchState.intervalHours || 3);
       if (alertsOnlyImprovementsInput) alertsOnlyImprovementsInput.checked = Boolean(watchState.onlyImprovements);
       if (alertsSettingsHint) alertsSettingsHint.textContent = watchState.lastCheckStatus || '';
+      if (settingsWatchSearch) settingsWatchSearch.value = '';
+      renderSettingsWatchPicker();
       settingsStatus.textContent = '';
       updateCacheLabels();
     } else if (alertsView.classList.contains('hidden')) {
@@ -631,6 +749,7 @@
         }
 
         updateCacheLabels(offline ? 'Offline-Cache' : '');
+        renderSettingsWatchResults();
         return { ok: true, count: cachedShopNames.length, offline };
       } catch (err) {
         updateCacheLabels('Offline');
@@ -840,6 +959,23 @@
   }
 
   if (alertsBtn) alertsBtn.addEventListener('click', () => showAlerts(alertsView.classList.contains('hidden')));
+  if (settingsWatchSearch) {
+    settingsWatchSearch.addEventListener('input', renderSettingsWatchResults);
+    settingsWatchSearch.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && settingsWatchSearch.value) {
+        e.stopPropagation();
+        settingsWatchSearch.value = '';
+        renderSettingsWatchResults();
+      }
+    });
+  }
+  if (settingsWatchClear && settingsWatchSearch) {
+    settingsWatchClear.addEventListener('click', () => {
+      settingsWatchSearch.value = '';
+      renderSettingsWatchResults();
+      settingsWatchSearch.focus();
+    });
+  }
   if (alertsBackBtn) alertsBackBtn.addEventListener('click', () => showAlerts(false));
   if (alertsCheckNowBtn) alertsCheckNowBtn.addEventListener('click', triggerManualChangeCheck);
   if (settingsCheckNowBtn) settingsCheckNowBtn.addEventListener('click', triggerManualChangeCheck);

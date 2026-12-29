@@ -1,6 +1,6 @@
 {
   "name": "cashback-optimizer",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "private": true,
   "description": "Cashback-Optimizer Suite: Chrome-/Firefox-Erweiterung, Userscript und Android-App",
   "scripts": {
