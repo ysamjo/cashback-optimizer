@@ -95,6 +95,8 @@ public final class MainActivity extends ComponentActivity {
     private final List<String> allShops = new ArrayList<>();
     private final ExecutorService bgExecutor = Executors.newSingleThreadExecutor();
 
+    private static volatile MainActivity activeInstance;
+
     private ActivityResultLauncher<String> notificationPermissionLauncher;
     private WebView webView;
     private boolean appReady = false;
@@ -105,6 +107,7 @@ public final class MainActivity extends ComponentActivity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        activeInstance = this;
         notificationPermissionLauncher = registerForActivityResult(
             new ActivityResultContracts.RequestPermission(),
             granted -> {
@@ -408,6 +411,14 @@ public final class MainActivity extends ComponentActivity {
         }
     }
 
+    /** Called from NotificationActionReceiver when a notification action changed the alert state. */
+    public static void pushWatchStateToUiStatic() {
+        MainActivity instance = activeInstance;
+        if (instance != null && instance.appReady) {
+            instance.runOnUiThread(instance::pushWatchStateToUi);
+        }
+    }
+
     private void pushWatchStateToUi() {
         final String json = WatchStore.toUiJson(this);
         runOnUiThread(() -> {
@@ -552,6 +563,14 @@ public final class MainActivity extends ComponentActivity {
             return WatchStore.toUiJson(MainActivity.this, WatchStore.markAllRead(MainActivity.this));
         }
 
+        @JavascriptInterface public String markSingleAlertRead(String eventId) {
+            return WatchStore.toUiJson(MainActivity.this, WatchStore.markSingleRead(MainActivity.this, eventId));
+        }
+
+        @JavascriptInterface public String deleteSingleAlert(String eventId) {
+            return WatchStore.toUiJson(MainActivity.this, WatchStore.deleteSingleAlert(MainActivity.this, eventId));
+        }
+
         @JavascriptInterface public String clearAlertHistory() {
             return WatchStore.toUiJson(MainActivity.this, WatchStore.clearHistory(MainActivity.this));
         }
@@ -605,6 +624,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     @Override protected void onDestroy() {
+        if (activeInstance == this) activeInstance = null;
         bgExecutor.shutdownNow();
         if (webView != null) {
             webView.removeJavascriptInterface("AndroidBridge");

@@ -46,6 +46,10 @@
                 android:resource="@xml/widget_quick_search_info" />
         </receiver>
 
+        <receiver
+            android:name=".NotificationActionReceiver"
+            android:exported="false" />
+
         <service
             android:name=".CatalogCheckJobService"
             android:permission="android.permission.BIND_JOB_SERVICE"

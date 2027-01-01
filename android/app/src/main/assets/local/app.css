@@ -853,12 +853,25 @@ body {
   color: #5c470b;
 }
 .alerts-empty {
-  padding: 18px 12px;
+  padding: 22px 14px;
   border-radius: 8px;
   background: #182536;
   color: #cbd4de;
   font-size: 13px;
   text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.alerts-empty-icon {
+  font-size: 30px;
+  line-height: 1;
+  opacity: 0.85;
+}
+.alerts-empty-text {
+  max-width: 320px;
+  line-height: 1.35;
 }
 .watchlist-manage {
   margin-bottom: 10px;
@@ -946,6 +959,32 @@ body {
 }
 .alert-card.read .mark-read-btn {
   display: none;
+}
+.alert-card .delete-alert-btn {
+  position: absolute;
+  top: 8px;
+  right: 36px;
+  width: 24px;
+  height: 24px;
+  border: 1px solid #c1a262;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #8f2424;
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0.6;
+}
+.alert-card .delete-alert-btn:hover {
+  opacity: 1;
+  background: #f7dede;
+}
+.alert-card.read .delete-alert-btn {
+  right: 8px;
 }
 
 /* ---------- Neue-Einträge-Animation ---------- */

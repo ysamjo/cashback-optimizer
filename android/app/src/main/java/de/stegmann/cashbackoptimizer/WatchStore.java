@@ -253,6 +253,46 @@ public final class WatchStore {
         }
     }
 
+    public static WatchState markSingleRead(Context context, String eventId) {
+        Context app = context.getApplicationContext();
+        synchronized (LOCK) {
+            WatchState state = loadLocked(app);
+            if (eventId != null && !eventId.isEmpty() && containsEvent(state, eventId)) {
+                if (state.unreadCount > 0) state.unreadCount--;
+                saveLocked(app, state);
+            }
+            return state;
+        }
+    }
+
+    public static WatchState deleteSingleAlert(Context context, String eventId) {
+        Context app = context.getApplicationContext();
+        synchronized (LOCK) {
+            WatchState state = loadLocked(app);
+            if (eventId == null || eventId.isEmpty()) return state;
+            boolean removed = false;
+            for (int i = 0; i < state.history.size(); i++) {
+                if (eventId.equals(state.history.get(i).id)) {
+                    state.history.remove(i);
+                    removed = true;
+                    break;
+                }
+            }
+            if (removed) {
+                if (state.unreadCount > 0) state.unreadCount--;
+                saveLocked(app, state);
+            }
+            return state;
+        }
+    }
+
+    private static boolean containsEvent(WatchState state, String eventId) {
+        for (ShopChangeDetector.ChangeEvent event : state.history) {
+            if (eventId.equals(event.id)) return true;
+        }
+        return false;
+    }
+
     public static WatchState clearHistory(Context context) {
         Context app = context.getApplicationContext();
         synchronized (LOCK) {

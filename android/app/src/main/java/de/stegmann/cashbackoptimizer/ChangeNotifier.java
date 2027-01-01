@@ -5,9 +5,12 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.app.Person;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.media.AudioAttributes;
+import android.media.RingtoneManager;
 import android.os.Build;
 
 import java.util.List;
@@ -38,6 +41,10 @@ public final class ChangeNotifier {
         defaultChannel.setVibrationPattern(VIBRATE_PATTERN);
         defaultChannel.enableLights(true);
         defaultChannel.setLightColor(ACCENT_COLOR);
+        defaultChannel.setSound(
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
+            new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).build()
+        );
         manager.createNotificationChannel(defaultChannel);
 
         NotificationChannel highChannel = new NotificationChannel(
@@ -50,6 +57,10 @@ public final class ChangeNotifier {
         highChannel.setVibrationPattern(VIBRATE_PATTERN);
         highChannel.enableLights(true);
         highChannel.setLightColor(ACCENT_COLOR);
+        highChannel.setSound(
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
+            new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).build()
+        );
         manager.createNotificationChannel(highChannel);
     }
 
@@ -91,7 +102,8 @@ public final class ChangeNotifier {
 
             int notificationId = 10000 + Math.abs(ShopChangeDetector.unifyTag(event.shopName).hashCode() % 50000);
             PendingIntent contentIntent = buildOpenShopIntent(context, event.shopName, notificationId);
-            PendingIntent dismissIntent = buildDismissIntent(context, notificationId);
+            PendingIntent dismissIntent = buildDismissIntent(context, notificationId, event.id);
+            PendingIntent ignoreIntent = buildIgnoreIntent(context, notificationId, event.id);
 
             Notification.Builder builder = new Notification.Builder(context, isImprovement ? CHANNEL_ID_HIGH : CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notify_cashback)
@@ -105,7 +117,10 @@ public final class ChangeNotifier {
                 .setWhen(System.currentTimeMillis())
                 .setVibrate(VIBRATE_PATTERN)
                 .setGroup(GROUP_KEY)
-                .setOnlyAlertOnce(true);
+                .setOnlyAlertOnce(true)
+                .setPeople(new Person[] {
+                    new Person.Builder().setName(event.shopName).setImportant(true).build()
+                });
 
             Intent openAlerts = new Intent(context, MainActivity.class);
             openAlerts.setAction(MainActivity.ACTION_OPEN_ALERTS);
@@ -116,11 +131,9 @@ public final class ChangeNotifier {
                 openAlerts,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
             );
-            builder.addAction(
-                R.drawable.ic_notify_cashback,
-                "Alle anzeigen",
-                showAlertsIntent
-            );
+            builder.addAction(R.drawable.ic_notify_cashback, "Öffnen", contentIntent);
+            builder.addAction(R.drawable.ic_notify_cashback, "Alle anzeigen", showAlertsIntent);
+            builder.addAction(R.drawable.ic_notify_cashback, "Ignorieren", ignoreIntent);
 
             manager.notify(notificationId, builder.build());
             postedCount++;
@@ -147,6 +160,17 @@ public final class ChangeNotifier {
                 .setContentTitle(summaryTitle)
                 .setContentText("Tippen, um alle Änderungen anzuzeigen")
                 .setContentIntent(summaryIntent)
+                .setDeleteIntent(buildDismissIntent(context, SUMMARY_NOTIFICATION_ID, null))
+                .addAction(
+                    R.drawable.ic_notify_cashback,
+                    "Alle anzeigen",
+                    summaryIntent
+                )
+                .addAction(
+                    R.drawable.ic_notify_cashback,
+                    "Ignorieren",
+                    buildIgnoreIntent(context, SUMMARY_NOTIFICATION_ID, null)
+                )
                 .setGroup(GROUP_KEY)
                 .setGroupSummary(true)
                 .setAutoCancel(true)
@@ -178,7 +202,14 @@ public final class ChangeNotifier {
             .setContentTitle("Otto: Test-Benachrichtigung")
             .setContentText("↑ TopCashback (Gutscheine): 8% → 9.8%")
             .setContentIntent(contentIntent)
+            .setPeople(new Person[] { new Person.Builder().setName("Otto").setImportant(true).build() })
+            .addAction(R.drawable.ic_notify_cashback, "Öffnen", contentIntent)
             .addAction(R.drawable.ic_notify_cashback, "Alle anzeigen", showAlertsIntent)
+            .addAction(
+                R.drawable.ic_notify_cashback,
+                "Ignorieren",
+                buildIgnoreIntent(context, TEST_NOTIFICATION_ID, null)
+            )
             .setAutoCancel(true)
             .setWhen(System.currentTimeMillis())
             .setVibrate(VIBRATE_PATTERN)
@@ -204,14 +235,30 @@ public final class ChangeNotifier {
         );
     }
 
-    private static PendingIntent buildDismissIntent(Context context, int notificationId) {
-        Intent intent = new Intent(context, MainActivity.class);
-        intent.setAction("de.stegmann.cashbackoptimizer.ACTION_DISMISS_NOTIFICATION");
-        intent.putExtra("notification_id", notificationId);
-        intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
-        return PendingIntent.getActivity(
+    private static PendingIntent buildDismissIntent(Context context, int notificationId, String eventId) {
+        return buildBroadcastIntent(context, NotificationActionReceiver.ACTION_DISMISS, notificationId, eventId, 70000);
+    }
+
+    private static PendingIntent buildIgnoreIntent(Context context, int notificationId, String eventId) {
+        return buildBroadcastIntent(context, NotificationActionReceiver.ACTION_IGNORE, notificationId, eventId, 60000);
+    }
+
+    private static PendingIntent buildBroadcastIntent(
+        Context context,
+        String action,
+        int notificationId,
+        String eventId,
+        int requestOffset
+    ) {
+        Intent intent = new Intent(context, NotificationActionReceiver.class);
+        intent.setAction(action);
+        intent.putExtra(NotificationActionReceiver.EXTRA_NOTIFICATION_ID, notificationId);
+        if (eventId != null && !eventId.isEmpty()) {
+            intent.putExtra(NotificationActionReceiver.EXTRA_EVENT_ID, eventId);
+        }
+        return PendingIntent.getBroadcast(
             context,
-            70000 + notificationId,
+            requestOffset + notificationId,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );

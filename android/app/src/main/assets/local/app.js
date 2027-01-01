@@ -288,7 +288,7 @@
         const filterDefs = [
           { id: 'all', label: 'Alle' },
           { id: 'INCREASED', label: '↑ Erhöht' },
-          { id: 'ADDED', label: '+' Neu' },
+          { id: 'ADDED', label: '+ Neu' },
           { id: 'CHANGED', label: '~ Geändert' },
           { id: 'DECREASED', label: '↓ Gesenkt' },
           { id: 'REMOVED', label: '− Entfernt' }
@@ -309,9 +309,15 @@
       if (filtered.length === 0) {
         const empty = document.createElement('div');
         empty.className = 'alerts-empty';
-        empty.textContent = currentAlertFilter === 'all'
+        const icon = document.createElement('div');
+        icon.className = 'alerts-empty-icon';
+        icon.textContent = currentAlertFilter === 'all' ? '🔔' : '🔍';
+        const text = document.createElement('div');
+        text.className = 'alerts-empty-text';
+        text.textContent = currentAlertFilter === 'all'
           ? 'Noch keine Änderungen erkannt. Neue Änderungen erscheinen hier und als Push-Benachrichtigung.'
           : 'Keine Änderungen für diesen Filter gefunden.';
+        empty.append(icon, text);
         alertsList.appendChild(empty);
       } else {
         for (const event of filtered) {
@@ -320,7 +326,7 @@
           card.className = 'alert-card ' + (isUnread ? 'unread new' : 'read');
           card.dataset.eventId = event.id;
           card.addEventListener('click', (e) => {
-            if (e.target.classList.contains('mark-read-btn')) return;
+            if (e.target.closest('.mark-read-btn') || e.target.closest('.delete-alert-btn')) return;
             showAlerts(false);
             displayShop(event.shopName);
           });
@@ -345,6 +351,18 @@
             markSingleAlertRead(event.id);
           });
           head.appendChild(markBtn);
+
+          const deleteBtn = document.createElement('button');
+          deleteBtn.type = 'button';
+          deleteBtn.className = 'delete-alert-btn';
+          deleteBtn.setAttribute('aria-label', 'Eintrag löschen');
+          deleteBtn.textContent = '×';
+          deleteBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            deleteSingleAlert(event.id);
+          });
+          head.appendChild(deleteBtn);
 
           const lines = document.createElement('div');
           lines.className = 'alert-card-lines';
@@ -1013,7 +1031,29 @@
       localStorage.setItem(READ_ALERTS_KEY, Array.from(readAlertIds).join(','));
     } catch {}
     if (globalThis.AndroidBridge?.markSingleAlertRead) {
-      globalThis.AndroidBridge.markSingleAlertRead(eventId);
+      const raw = globalThis.AndroidBridge.markSingleAlertRead(eventId);
+      if (raw) {
+        applyWatchState(raw);
+        return;
+      }
+    }
+    renderWatchUi();
+  }
+
+  function deleteSingleAlert(eventId) {
+    readAlertIds.add(eventId);
+    try {
+      localStorage.setItem(READ_ALERTS_KEY, Array.from(readAlertIds).join(','));
+    } catch {}
+    if (globalThis.AndroidBridge?.deleteSingleAlert) {
+      const raw = globalThis.AndroidBridge.deleteSingleAlert(eventId);
+      if (raw) {
+        applyWatchState(raw);
+        return;
+      }
+    }
+    if (Array.isArray(watchState.history)) {
+      watchState.history = watchState.history.filter((e) => e.id !== eventId);
     }
     renderWatchUi();
   }
