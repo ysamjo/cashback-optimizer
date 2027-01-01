@@ -91,7 +91,6 @@ public final class ChangeNotifier {
             int maxLines = Math.min(event.items.size(), 6);
             StringBuilder bigText = new StringBuilder(title);
             for (int i = 0; i < maxLines; i++) {
-                style.addLine(event.items.get(i).formatLine());
                 bigText.append("\n").append(event.items.get(i).formatLine());
             }
             if (event.items.size() > maxLines) {
@@ -118,9 +117,7 @@ public final class ChangeNotifier {
                 .setVibrate(VIBRATE_PATTERN)
                 .setGroup(GROUP_KEY)
                 .setOnlyAlertOnce(true)
-                .setPeople(new Person[] {
-                    new Person.Builder().setName(event.shopName).setImportant(true).build()
-                });
+                .addPerson(new Person.Builder().setName(event.shopName).setImportant(true).build());
 
             Intent openAlerts = new Intent(context, MainActivity.class);
             openAlerts.setAction(MainActivity.ACTION_OPEN_ALERTS);
@@ -202,7 +199,7 @@ public final class ChangeNotifier {
             .setContentTitle("Otto: Test-Benachrichtigung")
             .setContentText("↑ TopCashback (Gutscheine): 8% → 9.8%")
             .setContentIntent(contentIntent)
-            .setPeople(new Person[] { new Person.Builder().setName("Otto").setImportant(true).build() })
+            .addPerson(new Person.Builder().setName("Otto").setImportant(true).build())
             .addAction(R.drawable.ic_notify_cashback, "Öffnen", contentIntent)
             .addAction(R.drawable.ic_notify_cashback, "Alle anzeigen", showAlertsIntent)
             .addAction(
