@@ -58,6 +58,8 @@
   const alertsStatusLine = document.getElementById('alertsStatusLine');
   const alertsClearBtn = document.getElementById('alertsClearBtn');
   const alertsList = document.getElementById('alertsList');
+  const alertsFilterWrap = document.getElementById('alertsFilterWrap');
+  const alertsMarkAllReadBtn = document.getElementById('alertsMarkAllReadBtn');
   const watchlistManage = document.getElementById('watchlistManage');
   const settingsView = document.getElementById('settingsView');
   const cbPrefixInput = document.getElementById('cbPrefix');
@@ -117,6 +119,9 @@
   let searchIndexCache = { shops: null, vouchers: null, items: [] };
   let shopOnlyIndexCache = { shops: null, items: [] };
   let lastSettingsWatchQuery = '';
+  let currentAlertFilter = 'all'; // 'all' | 'INCREASED' | 'ADDED' | 'CHANGED' | 'DECREASED' | 'REMOVED'
+  const READ_ALERTS_KEY = 'cb_android_read_alerts_v1';
+  const readAlertIds = new Set(String(readJson(READ_ALERTS_KEY, '')).split(',').filter(Boolean));
   let watchState = {
     alertsEnabled: true,
     intervalHours: 3,
@@ -274,16 +279,48 @@
     if (alertsList) {
       alertsList.textContent = '';
       const history = Array.isArray(watchState.history) ? watchState.history : [];
-      if (history.length === 0) {
+      const filtered = currentAlertFilter === 'all'
+        ? history
+        : history.filter((e) => (e.items || []).some((i) => i.kind === currentAlertFilter));
+
+      if (alertsFilterWrap) {
+        alertsFilterWrap.textContent = '';
+        const filterDefs = [
+          { id: 'all', label: 'Alle' },
+          { id: 'INCREASED', label: '↑ Erhöht' },
+          { id: 'ADDED', label: '+' Neu' },
+          { id: 'CHANGED', label: '~ Geändert' },
+          { id: 'DECREASED', label: '↓ Gesenkt' },
+          { id: 'REMOVED', label: '− Entfernt' }
+        ];
+        for (const def of filterDefs) {
+          const chip = document.createElement('button');
+          chip.type = 'button';
+          chip.className = `alerts-filter-chip ${currentAlertFilter === def.id ? 'active' : ''} ${def.id === 'all' ? 'all' : ''}`;
+          chip.textContent = def.label;
+          chip.addEventListener('click', () => {
+            currentAlertFilter = def.id;
+            renderWatchUi();
+          });
+          alertsFilterWrap.appendChild(chip);
+        }
+      }
+
+      if (filtered.length === 0) {
         const empty = document.createElement('div');
         empty.className = 'alerts-empty';
-        empty.textContent = 'Noch keine Änderungen erkannt. Neue Änderungen erscheinen hier und als Push-Benachrichtigung.';
+        empty.textContent = currentAlertFilter === 'all'
+          ? 'Noch keine Änderungen erkannt. Neue Änderungen erscheinen hier und als Push-Benachrichtigung.'
+          : 'Keine Änderungen für diesen Filter gefunden.';
         alertsList.appendChild(empty);
       } else {
-        for (const event of history) {
+        for (const event of filtered) {
           const card = document.createElement('div');
-          card.className = 'alert-card';
-          card.addEventListener('click', () => {
+          const isUnread = !readAlertIds.has(event.id);
+          card.className = 'alert-card ' + (isUnread ? 'unread new' : 'read');
+          card.dataset.eventId = event.id;
+          card.addEventListener('click', (e) => {
+            if (e.target.classList.contains('mark-read-btn')) return;
             showAlerts(false);
             displayShop(event.shopName);
           });
@@ -296,6 +333,18 @@
           time.className = 'alert-card-time';
           time.textContent = formatEventTime(event.timestamp);
           head.append(title, time);
+
+          const markBtn = document.createElement('button');
+          markBtn.type = 'button';
+          markBtn.className = 'mark-read-btn';
+          markBtn.setAttribute('aria-label', 'Als gelesen markieren');
+          markBtn.textContent = '✓';
+          markBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            markSingleAlertRead(event.id);
+          });
+          head.appendChild(markBtn);
 
           const lines = document.createElement('div');
           lines.className = 'alert-card-lines';
@@ -956,6 +1005,31 @@
     if (settingsCheckNowBtn) settingsCheckNowBtn.disabled = true;
     if (alertsSettingsHint) alertsSettingsHint.textContent = 'Prüfe Änderungen …';
     globalThis.AndroidBridge.checkChangesNow();
+  }
+
+  function markSingleAlertRead(eventId) {
+    readAlertIds.add(eventId);
+    try {
+      localStorage.setItem(READ_ALERTS_KEY, Array.from(readAlertIds).join(','));
+    } catch {}
+    if (globalThis.AndroidBridge?.markSingleAlertRead) {
+      globalThis.AndroidBridge.markSingleAlertRead(eventId);
+    }
+    renderWatchUi();
+  }
+
+  function markAllAlertsRead() {
+    const history = Array.isArray(watchState.history) ? watchState.history : [];
+    for (const event of history) readAlertIds.add(event.id);
+    try {
+      localStorage.setItem(READ_ALERTS_KEY, Array.from(readAlertIds).join(','));
+    } catch {}
+    if (globalThis.AndroidBridge?.markAllRead) {
+      globalThis.AndroidBridge.markAllRead();
+    } else if (globalThis.AndroidBridge?.markAlertsRead) {
+      globalThis.AndroidBridge.markAlertsRead();
+    }
+    renderWatchUi();
   }
 
   if (alertsBtn) alertsBtn.addEventListener('click', () => showAlerts(alertsView.classList.contains('hidden')));

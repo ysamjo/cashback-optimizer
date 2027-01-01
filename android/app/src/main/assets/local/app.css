@@ -868,6 +868,95 @@ body {
   color: #c2cad4;
   margin: 4px 0 0;
 }
+
+/* ---------- Alert-Filter-Chips ---------- */
+.alerts-filter-wrap {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+.alerts-filter-chip {
+  min-height: 30px;
+  padding: 4px 10px;
+  border-radius: 15px;
+  border: 1px solid #c1a262;
+  background: #182536;
+  color: #d6c38d;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.alerts-filter-chip:hover {
+  border-color: #d2b66f;
+  color: #fff3c4;
+}
+.alerts-filter-chip.active {
+  background: #c1a262;
+  color: #1c1504;
+  border-color: #c1a262;
+}
+.alerts-filter-chip.all {
+  border-color: #5c533b;
+  color: #c2cad4;
+}
+.alerts-filter-chip.all.active {
+  background: #5c533b;
+  color: #ffffff;
+}
+
+/* ---------- Einzelner Eintrag als gelesen ---------- */
+.alert-card {
+  position: relative;
+  transition: background 0.2s ease, border-color 0.2s ease;
+}
+.alert-card.unread {
+  border-left: 4px solid #c1a262;
+  background: #fffdf3;
+}
+.alert-card.read {
+  opacity: 0.75;
+  filter: saturate(0.7);
+}
+.alert-card .mark-read-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 24px;
+  height: 24px;
+  border: 1px solid #c1a262;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #c1a262;
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0.6;
+}
+.alert-card .mark-read-btn:hover {
+  opacity: 1;
+  background: #f5ecc7;
+}
+.alert-card.read .mark-read-btn {
+  display: none;
+}
+
+/* ---------- Neue-Einträge-Animation ---------- */
+.alert-card.new {
+  animation: alertPulse 2s ease-in-out;
+}
+@keyframes alertPulse {
+  0% { box-shadow: 0 0 0 0 rgba(210, 182, 111, 0.6); }
+  50% { box-shadow: 0 0 0 6px rgba(210, 182, 111, 0.35); }
+  100% { box-shadow: 0 0 0 0 rgba(210, 182, 111, 0); }
+}
 .settings-divider {
   margin: 18px 0 6px;
   padding-top: 12px;

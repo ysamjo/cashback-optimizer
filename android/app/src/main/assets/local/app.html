@@ -104,8 +104,12 @@
 
     <div class="alerts-section-head">
       <span class="alerts-section-title">Letzte Änderungen</span>
-      <button id="alertsClearBtn" type="button" class="link-button">Verlauf leeren</button>
+      <div style="display:flex;align-items:center;gap:8px">
+        <button id="alertsMarkAllReadBtn" type="button" class="link-button" style="font-size:11.5px;padding:2px 6px">Alle als gelesen</button>
+        <button id="alertsClearBtn" type="button" class="link-button">Verlauf leeren</button>
+      </div>
     </div>
+    <div id="alertsFilterWrap" class="alerts-filter-wrap"></div>
     <div id="alertsList" class="alerts-list"></div>
 
     <div class="alerts-section-head">
