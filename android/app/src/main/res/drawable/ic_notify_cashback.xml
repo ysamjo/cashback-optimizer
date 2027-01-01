@@ -4,7 +4,16 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M15,18.5c-2.9,0 -5.2,-1.9 -5.8,-4.5h4.8v-1.6H9.0c0,-0.1 0,-0.3 0,-0.4s0,-0.3 0,-0.4H14V10H9.2c0.6,-2.6 2.9,-4.5 5.8,-4.5c1.5,0 2.9,0.5 3.9,1.4l1.5,-1.5C19.0,4.2 17.1,3.5 15,3.5c-4.1,0 -7.5,2.8 -8.5,6.5H4v1.6h2.2c0,0.1 0,0.3 0,0.4s0,0.3 0,0.4H4V14h2.5c1,3.7 4.4,6.5 8.5,6.5c2.1,0 4.0,-0.7 5.4,-1.9l-1.5,-1.5C17.9,18.0 16.5,18.5 15,18.5z" />
+  <!-- Modernes, monochromes Benachrichtigungsicon: fettes €-Zeichen als Markenzeichen.
+       Für Android >= 8.0 (minSdk 26) muss setSmallIcon ein weißes Icon mit transparentem
+       Hintergrund sein; das OS tintet es automatisch. -->
+  <path
+      android:fillColor="#FFFFFF"
+      android:pathData="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 2c-5.52 0-10 4.48-10 10s4.48 10 10 10 10-4.48 10-10S17.52 4 12 4z"/>
+  <path
+      android:fillColor="#FFFFFF"
+      android:pathData="M14.5 9H12V7H8V9H6V13h2v2H6v4h4v-2h2.5v-2z"/>
+  <path
+      android:fillColor="#FFFFFF"
+      android:pathData="M9 11h6"/>
 </vector>
